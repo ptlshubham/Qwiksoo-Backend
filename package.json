@@ -1,0 +1,52 @@
+{
+  "name": "qwiksoo-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Qwiksoo - application server",
+  "main": "dist/server.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "nodemon --watch src --ext ts,json --exec ts-node --transpile-only src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "check:route-guards": "ts-node --transpile-only scripts/check-route-guards.ts",
+    "check:permission-names": "ts-node --transpile-only scripts/check-permission-names.ts",
+    "check:code-rules": "ts-node --transpile-only scripts/check-code-rules.ts",
+    "check:error-sanitizer": "ts-node --transpile-only scripts/check-error-sanitizer.ts",
+    "check:audit": "ts-node --transpile-only scripts/check-audit.ts",
+    "check:all": "npm run typecheck && npm run check:route-guards && npm run check:permission-names && npm run check:code-rules && npm run check:error-sanitizer",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:deploy": "prisma migrate deploy",
+    "prisma:studio": "prisma studio",
+    "db:seed": "ts-node --transpile-only src/db/seed.ts",
+    "postinstall": "prisma generate"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.2",
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dotenv": "^16.6.1",
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.2.1",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.3",
+    "winston": "^3.17.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "^1.4.10",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.1",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^22.13.17",
+    "nodemon": "^3.1.10",
+    "prisma": "^6.19.2",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.9.3"
+  }
+}

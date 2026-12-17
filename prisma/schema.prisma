@@ -1,0 +1,216 @@
+// Default client output (node_modules/@prisma/client) on purpose: a custom `output` path is
+// what left ZarklyX with 128 permanent `no exported member 'Prisma'` type errors.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------------------
+// Tenancy
+//
+// Every tenant-owned table carries `companyId` and an `isDeleted` flag, and every query on
+// it filters by both. See docs/security/SECURITY_RULES.md §3.
+// ---------------------------------------------------------------------------------------
+
+/// A customer organisation (tenant).
+model company {
+  id        String    @id @default(uuid()) @db.Uuid
+  name      String    @db.VarChar(255)
+  isActive  Boolean   @default(true)
+  isDeleted Boolean   @default(false)
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  users user[]
+  roles role[]
+
+  @@index([isDeleted, isActive])
+}
+
+/// A person who signs in to a company. Platform staff are NOT here - see platform_user.
+model user {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  roleId       String?   @db.Uuid
+  /// Globally unique because sign-in is by email alone.
+  email        String    @unique @db.VarChar(255)
+  /// bcrypt hash. Never select this into anything that leaves the auth code.
+  passwordHash String    @db.VarChar(255)
+  firstName    String    @db.VarChar(100)
+  lastName     String?   @db.VarChar(100)
+  isActive     Boolean   @default(true)
+  isDeleted    Boolean   @default(false)
+  deletedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  company          company                    @relation(fields: [companyId], references: [id])
+  role             role?                      @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  sessions         login_history[]
+  refreshTokens    refresh_token[]
+  overrides        user_permission_override[] @relation("override_user")
+  grantedOverrides user_permission_override[] @relation("override_granted_by")
+
+  @@index([companyId, isDeleted])
+  @@index([roleId])
+}
+
+// ---------------------------------------------------------------------------------------
+// RBAC. The only code that decides a grant is src/services/rbac/permission-check.service.ts.
+// ---------------------------------------------------------------------------------------
+
+/// A company's own role. Roles never cross companies.
+model role {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String   @db.VarChar(100)
+  /// The company owner's role: holds every permission, minus any DENY override on the user.
+  isOwner   Boolean  @default(false)
+  isDeleted Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company     company           @relation(fields: [companyId], references: [id])
+  users       user[]
+  permissions role_permission[]
+
+  @@unique([companyId, name])
+}
+
+/// Seeded from src/db/seed-data/permissions.json. Names are `<module>.<resource>.<action>`.
+model permission {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(150)
+  description String   @db.VarChar(255)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  roles     role_permission[]
+  overrides user_permission_override[]
+}
+
+model role_permission {
+  roleId       String   @db.Uuid
+  permissionId String   @db.Uuid
+  createdAt    DateTime @default(now())
+
+  role       role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+}
+
+enum permission_effect {
+  ALLOW
+  DENY
+}
+
+/// A per-person exception to their role. DENY beats everything, including the owner role.
+model user_permission_override {
+  id           String            @id @default(uuid()) @db.Uuid
+  userId       String            @db.Uuid
+  permissionId String            @db.Uuid
+  effect       permission_effect
+  reason       String?           @db.VarChar(255)
+  /// Null = never expires.
+  expiresAt    DateTime?
+  grantedById  String?           @db.Uuid
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  user       user       @relation("override_user", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy  user?      @relation("override_granted_by", fields: [grantedById], references: [id], onDelete: SetNull)
+  permission permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, permissionId])
+  @@index([permissionId])
+}
+
+// ---------------------------------------------------------------------------------------
+// Company-user sessions
+// ---------------------------------------------------------------------------------------
+
+/// One row per signed-in session. authMiddleware reads it on every request, so setting
+/// logoutTime ends the session immediately, whatever the access token's expiry says.
+model login_history {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  /// The session id, carried as `jti` in every access token of this session.
+  tokenId    String    @unique @db.VarChar(64)
+  loginTime  DateTime  @default(now())
+  logoutTime DateTime?
+  ipAddress  String?   @db.VarChar(45)
+  userAgent  String?   @db.VarChar(500)
+
+  user          user            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens refresh_token[]
+
+  @@index([userId, logoutTime])
+}
+
+/// Opaque refresh tokens. Only the SHA-256 hash is stored, so reading this table does not
+/// hand out live sessions.
+model refresh_token {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  sessionJti String    @db.VarChar(64)
+  tokenHash  String    @unique @db.Char(64)
+  expiresAt  DateTime
+  /// Set when this token was exchanged for a newer one. Presenting it again later is reuse.
+  rotatedAt  DateTime?
+  /// Set when the session ended: logout, reuse detected, account removed.
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user    user          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session login_history @relation(fields: [sessionJti], references: [tokenId], onDelete: Cascade)
+
+  @@index([sessionJti])
+  @@index([userId])
+}
+
+// ---------------------------------------------------------------------------------------
+// Platform staff (Qwiksoo employees). Separate table, secret, middleware and session table
+// from company users - SECURITY_RULES.md §4. A company owner is never a platform user.
+// ---------------------------------------------------------------------------------------
+
+enum platform_role {
+  SUPER_ADMIN
+  SUPPORT
+}
+
+model platform_user {
+  id           String        @id @default(uuid()) @db.Uuid
+  email        String        @unique @db.VarChar(255)
+  passwordHash String        @db.VarChar(255)
+  name         String        @db.VarChar(150)
+  role         platform_role @default(SUPPORT)
+  isActive     Boolean       @default(true)
+  isDeleted    Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  sessions platform_login_history[]
+}
+
+model platform_login_history {
+  id             String    @id @default(uuid()) @db.Uuid
+  platformUserId String    @db.Uuid
+  /// The session id, carried as `jti` in the platform access token.
+  tokenId        String    @unique @db.VarChar(64)
+  loginTime      DateTime  @default(now())
+  logoutTime     DateTime?
+  ipAddress      String?   @db.VarChar(45)
+  userAgent      String?   @db.VarChar(500)
+
+  platformUser platform_user @relation(fields: [platformUserId], references: [id], onDelete: Cascade)
+
+  @@index([platformUserId, logoutTime])
+}

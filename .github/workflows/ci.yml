@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# These jobs only read the code. Nothing here needs to write to the repo.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      # `prisma validate` needs a value. Nothing in this job connects to a database.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prisma schema is valid
+        run: npx prisma validate
+
+      # Every gate below is a hard failure. The baseline is clean, so a failure is a new
+      # problem in this change, never pre-existing debt.
+
+      - name: Type check (zero errors)
+        run: npm run typecheck
+
+      # Every route has its auth guard, or is listed as public with a reason.
+      - name: Route guards
+        run: npm run check:route-guards
+
+      # Every requirePermission name exists in the seed. An unknown name denies everyone.
+      - name: Permission names
+        run: npm run check:permission-names
+
+      # companyId never read from the request, no console, no raw unsafe SQL, layer rules.
+      - name: Code rules
+        run: npm run check:code-rules
+
+      # 5xx responses cannot carry internals; sanitizer and error handler still registered.
+      - name: Error sanitizer
+        run: npm run check:error-sanitizer
+
+      # High/critical advisories in production dependencies, minus listed, explained exceptions.
+      - name: Dependency audit
+        run: npm run check:audit
+
+      - name: Build
+        run: npm run build
