@@ -1,12 +1,10 @@
+import type { Response } from "express";
 import jwt from "jsonwebtoken";
 import { env } from "../../config/env";
 
 /**
- * Platform-staff (Qwiksoo employee) tokens. Separate secret AND separate audience from company
- * tokens, so a company token can never pass platformAuthMiddleware and the reverse
- * (SECURITY_RULES.md §4). config/env.ts refuses to boot if the two secrets are equal.
- *
- * No refresh token: platform sessions are short and staff sign in again.
+ * Platform-staff (Qwiksoo employee) access tokens, signed with PLATFORM_JWT_SECRET.
+ * Refresh tokens are opaque, hashed in admin_refresh_token, and sent in their own cookie.
  */
 
 const ISSUER = "qwiksoo";
@@ -39,4 +37,23 @@ export function verifyPlatformAccessToken(token: string): PlatformTokenClaims {
     throw new jwt.JsonWebTokenError("token is missing sub or jti");
   }
   return { sub: decoded.sub, jti: decoded.jti };
+}
+
+export const ADMIN_REFRESH_COOKIE_NAME = "qw_admin_refresh";
+
+// Sent only to /superAdmin/auth/*.
+const ADMIN_REFRESH_COOKIE_PATH = "/superAdmin/auth";
+
+export function setAdminRefreshCookie(res: Response, refreshToken: string): void {
+  res.cookie(ADMIN_REFRESH_COOKIE_NAME, refreshToken, {
+    httpOnly: true,
+    secure: env.NODE_ENV !== "development",
+    sameSite: "lax",
+    path: ADMIN_REFRESH_COOKIE_PATH,
+    maxAge: env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000,
+  });
+}
+
+export function clearAdminRefreshCookie(res: Response): void {
+  res.clearCookie(ADMIN_REFRESH_COOKIE_NAME, { path: ADMIN_REFRESH_COOKIE_PATH });
 }

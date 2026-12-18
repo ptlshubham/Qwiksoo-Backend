@@ -1,0 +1,298 @@
+[
+  {
+    "module": "insights",
+    "permissions": [
+      {
+        "name": "insights.dashboard.view",
+        "description": "See dashboard"
+      },
+      {
+        "name": "insights.analytics.view",
+        "description": "See analytics"
+      }
+    ]
+  },
+  {
+    "module": "marketplace",
+    "permissions": [
+      {
+        "name": "marketplace.categories.view",
+        "description": "See categories"
+      },
+      {
+        "name": "marketplace.categories.create_update",
+        "description": "Create and edit categories"
+      },
+      {
+        "name": "marketplace.categories.delete",
+        "description": "Delete categories"
+      },
+      {
+        "name": "marketplace.offers.view",
+        "description": "See active offers"
+      },
+      {
+        "name": "marketplace.offers.create_update",
+        "description": "Create and edit active offers"
+      },
+      {
+        "name": "marketplace.orders.view",
+        "description": "See working orders"
+      },
+      {
+        "name": "marketplace.orders.create_update",
+        "description": "Create and edit working orders"
+      },
+      {
+        "name": "marketplace.tasks.view",
+        "description": "See pending and rejected tasks"
+      },
+      {
+        "name": "marketplace.tasks.create_update",
+        "description": "Create and edit pending and rejected tasks"
+      },
+      {
+        "name": "marketplace.tasks.delete",
+        "description": "Delete pending and rejected tasks"
+      }
+    ]
+  },
+  {
+    "module": "customers",
+    "permissions": [
+      {
+        "name": "customers.users.view",
+        "description": "See users"
+      },
+      {
+        "name": "customers.users.create_update",
+        "description": "Create and edit users"
+      },
+      {
+        "name": "customers.users.delete",
+        "description": "Delete users"
+      },
+      {
+        "name": "customers.addresses.view",
+        "description": "See saved addresses"
+      },
+      {
+        "name": "customers.addresses.delete",
+        "description": "Delete saved addresses"
+      }
+    ]
+  },
+  {
+    "module": "team",
+    "permissions": [
+      {
+        "name": "team.employees.view",
+        "description": "See employees"
+      },
+      {
+        "name": "team.employees.create_update",
+        "description": "Create and edit employees"
+      },
+      {
+        "name": "team.employees.delete",
+        "description": "Delete employees"
+      },
+      {
+        "name": "team.roles.view",
+        "description": "See roles and permissions"
+      },
+      {
+        "name": "team.roles.create_update",
+        "description": "Create and edit roles and permissions"
+      },
+      {
+        "name": "team.roles.delete",
+        "description": "Delete roles and permissions"
+      }
+    ]
+  },
+  {
+    "module": "finance",
+    "permissions": [
+      {
+        "name": "finance.payment_methods.view",
+        "description": "See payment methods"
+      },
+      {
+        "name": "finance.payment_methods.create_update",
+        "description": "Create and edit payment methods"
+      },
+      {
+        "name": "finance.taxes.view",
+        "description": "See gST and taxes"
+      },
+      {
+        "name": "finance.taxes.create_update",
+        "description": "Create and edit gST and taxes"
+      }
+    ]
+  },
+  {
+    "module": "content",
+    "permissions": [
+      {
+        "name": "content.blogs.view",
+        "description": "See blogs"
+      },
+      {
+        "name": "content.blogs.create_update",
+        "description": "Create and edit blogs"
+      },
+      {
+        "name": "content.blogs.delete",
+        "description": "Delete blogs"
+      },
+      {
+        "name": "content.cms.view",
+        "description": "See cMS pages"
+      },
+      {
+        "name": "content.cms.create_update",
+        "description": "Create and edit cMS pages"
+      },
+      {
+        "name": "content.cms.delete",
+        "description": "Delete cMS pages"
+      },
+      {
+        "name": "content.faq.view",
+        "description": "See fAQ"
+      },
+      {
+        "name": "content.faq.create_update",
+        "description": "Create and edit fAQ"
+      },
+      {
+        "name": "content.faq.delete",
+        "description": "Delete fAQ"
+      },
+      {
+        "name": "content.seo.view",
+        "description": "See website SEO"
+      },
+      {
+        "name": "content.seo.create_update",
+        "description": "Create and edit website SEO"
+      },
+      {
+        "name": "content.email_templates.view",
+        "description": "See email templates"
+      },
+      {
+        "name": "content.email_templates.create_update",
+        "description": "Create and edit email templates"
+      },
+      {
+        "name": "content.changelog.view",
+        "description": "See change log"
+      },
+      {
+        "name": "content.changelog.create_update",
+        "description": "Create and edit change log"
+      },
+      {
+        "name": "content.changelog.delete",
+        "description": "Delete change log"
+      }
+    ]
+  },
+  {
+    "module": "support",
+    "permissions": [
+      {
+        "name": "support.helpdesk.view",
+        "description": "See help desk"
+      },
+      {
+        "name": "support.helpdesk.create_update",
+        "description": "Create and edit help desk"
+      },
+      {
+        "name": "support.help_center.view",
+        "description": "See help and support"
+      },
+      {
+        "name": "support.help_center.create_update",
+        "description": "Create and edit help and support"
+      },
+      {
+        "name": "support.help_center.delete",
+        "description": "Delete help and support"
+      },
+      {
+        "name": "support.contact.view",
+        "description": "See contact messages"
+      },
+      {
+        "name": "support.contact.create_update",
+        "description": "Create and edit contact messages"
+      },
+      {
+        "name": "support.notifications.view",
+        "description": "See push notifications"
+      },
+      {
+        "name": "support.notifications.create_update",
+        "description": "Create and edit push notifications"
+      }
+    ]
+  },
+  {
+    "module": "system",
+    "permissions": [
+      {
+        "name": "system.health.view",
+        "description": "See aPI health"
+      },
+      {
+        "name": "system.monitoring.view",
+        "description": "See monitoring"
+      },
+      {
+        "name": "system.error_logs.view",
+        "description": "See error logs"
+      },
+      {
+        "name": "system.error_logs.create_update",
+        "description": "Create and edit error logs"
+      },
+      {
+        "name": "system.app_versions.view",
+        "description": "See mobile app versions"
+      },
+      {
+        "name": "system.app_versions.create_update",
+        "description": "Create and edit mobile app versions"
+      },
+      {
+        "name": "system.integrations.view",
+        "description": "See integrations"
+      },
+      {
+        "name": "system.integrations.create_update",
+        "description": "Create and edit integrations"
+      },
+      {
+        "name": "system.migrations.view",
+        "description": "See migrations"
+      },
+      {
+        "name": "system.migrations.create_update",
+        "description": "Create and edit migrations"
+      },
+      {
+        "name": "system.security.view",
+        "description": "See security"
+      },
+      {
+        "name": "system.security.create_update",
+        "description": "Create and edit security"
+      }
+    ]
+  }
+]

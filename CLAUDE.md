@@ -14,20 +14,18 @@ and `npm run check:route-guards` fails the build when you don't.
 
 The three rules that catch most mistakes:
 
-1. The tenant comes from `currentUser(req).companyId`, never from the query, body or URL.
+1. Every `/superAdmin` route is behind `platformAuthMiddleware`, then a permission guard.
 2. There is no optional authentication. A route is guarded, or public and listed with a reason.
-3. A company owner is not platform staff. Two tables, two secrets, two middlewares (§4).
+3. The portal's permission checks only hide UI. The server checks every one again (§5).
 
 Also on every route you add or change (section numbers are SECURITY_RULES.md):
 
-- **Guard first:** `router.use(authMiddleware)` on the line after `Router()`, then
-  `requirePermission("…")` per route. `/superAdmin` uses `platformAuthMiddleware`. A route that
-  more than one screen calls uses `requireAnyPermission([...])`. (§1, §2, §5)
-- **Scope the write itself:** `update({ where: { id, companyId, isDeleted: false } })`. A scoped
-  check followed by an unscoped write is still exploitable. Another company's id must come back
-  404, never 403. (§3)
-- **Check relation ids** from the request (roleId, projectId, assigneeId) against the same
-  company before using them. (§3)
+- **Guard first:** `router.use(platformAuthMiddleware)` on the line after `Router()`, then
+  `requireAdminPermission("…")` per route. A route that more than one screen calls uses
+  `requireAnyAdminPermission([...])`. `requireSuperAdmin` only where no portal permission fits. (§1, §2, §5)
+- **Scope the write itself:** `update({ where: { id, isDeleted: false } })`, so a deleted row comes
+  back 404. (§3)
+- **Check relation ids** from the request (roleId, ...) exist and are not deleted before using them. (§3)
 - **Validate input** on every route with `validate({ params, query, body })`
   (`src/middleware/validation.middleware.ts`) and a zod schema in `src/validations/`. No
   hand-written `if (!x) return` chains. Never spread the raw request into Prisma. (§3)
@@ -37,12 +35,13 @@ Also on every route you add or change (section numbers are SECURITY_RULES.md):
   links use an unguessable token. (§1)
 - **No `$queryRawUnsafe` / `$executeRawUnsafe`.** Use tagged `$queryRaw`.
 - **Errors:** throw the typed errors in `src/utils/api-errors.ts`. Never put an exception's
-  message in a response. Sign-in never reveals whether an account exists. (§9)
+  message in a response. Sign-in never reveals whether an account exists; forgot-password is the one exception (404). (§9)
 - **Logs:** `logger` only, never `console`. Never log tokens, passwords, API keys, full request
   bodies or personal data - log ids. (§9)
 - **Never return** a password hash or token: `select` explicit fields.
-- **Before merge:** test with a second company's account, and run `/security-review` on any
-  change that touches auth, permissions, tokens, raw SQL, uploads or a public endpoint. (§10)
+- **Before merge:** test with a staff account whose role lacks the permission, and run
+  `/security-review` on any change that touches auth, permissions, tokens, raw SQL, uploads or a
+  public endpoint. (§10)
 
 ## 2. Before you push
 
@@ -66,32 +65,59 @@ src/routes/index.ts                                             mounts each doma
 src/routes/api-webapp/<domain>/<domain>.routing.ts              domain aggregator
 src/routes/api-webapp/<domain>/<feature>/<feature>-api.ts       routes: guard, validate, call the handler, respond
 src/routes/api-webapp/<domain>/<feature>/<feature>-handler.ts   business logic + Prisma
-src/routes/api-webapp/superAdmin/                               platform staff routes only
+src/routes/api-webapp/superAdmin/                               platform staff routes only (layout below)
 src/middleware/                                                 guards
-src/services/                                                   shared services (auth, rbac, ...)
+src/services/                                                   shared services (auth, platform-auth, redis, ...)
+src/services/integrations/integration.service.ts                provider catalog + checks; getActiveIntegration(service) from Redis
+src/services/mail/mail.service.ts                               sendMail(): the only mail sender, through the email integration in use
+src/services/mail/email-template.service.ts                     email registry (names + variables); app emails use sendTemplateEmail(name, to, vars)
+src/services/sms/sms.service.ts                                 sendOtpSms(): the only SMS sender, through the SMS integration in use
+src/services/storage/storage.service.ts                         uploadFile / fileUrl / deleteFile: local disk or private R2 (FILE_STORAGE); store the key
+src/services/storage/avatar.service.ts                          setAvatar / removeAvatar: a staff photo (2 MB), old file dropped
+src/services/auth/two-factor.service.ts                         TOTP: new secret + QR, encrypt/decrypt the secret, checkTotp (each code once)
+src/middleware/upload.middleware.ts                             singleFile(field, maxBytes): multer in memory, errors become 400s
+src/services/platform-auth/admin-auth.service.ts                admin helpers used by more than one superAdmin area
 src/validations/<domain>/                                       zod schemas + inferred types
-src/db/seed-data/permissions.json                               every permission name
-src/types/                                                      shared types, Express request augmentation
+src/db/seed-data/admin-permissions.json                         every admin portal permission, grouped by module
+src/db/seed-data/integrations/<NODE_ENV>.json                   integrations db:seed creates, credentials included (git-ignored)
+src/db/seed-data/email-templates/<NODE_ENV>.json                starting email template content db:seed creates
+src/db/seed.ts                                                  npm run db:admin (sign-in account) | npm run db:seed (all) | -- --admin-only
+src/routes/api-webapp/superAdmin/seed/                          POST /superAdmin/seed: the full seed, super admin only (dashboard button)
 src/utils/                                                      logger, errors, responses, request context
 scripts/check-*.ts                                              the CI gates
 docs/                                                           security, permissions
+docs/db/qwiksoo.eraserdiagram                                   the ER diagram (Eraser); docs/db/README.md explains it
 ```
 
-**Copy the reference module** for any new tenant feature:
-`src/routes/api-webapp/team/users/` (api + handler) and `src/validations/team/users.validation.ts`.
+**`superAdmin/<area>/` layout** (auth, team, security, integrations; follow it for every new admin area):
+
+- `<area>-api.ts`: the zod schemas for the area and the routes. No helper functions here.
+- `<area>-handler.ts`: the area's constants, its helper functions and all Prisma work
+  (selects, writes, `$transaction`, audit rows). Still no `req` / `res` (`check:code-rules`).
+- A helper used by more than one area goes in `src/services/platform-auth/admin-auth.service.ts`;
+  otherwise it stays in its handler. Prefer fewer files.
+- Guard with `platformAuthMiddleware` + `requireAdminPermission("…")` / `requireAnyAdminPermission([...])`
+  with names from `admin-permissions.json` (`check:permission-names`).
+
+**Copy the reference area** for any new admin feature:
+`src/routes/api-webapp/superAdmin/integrations/` (api + handler).
 
 **Code rules** (most are enforced by `check:code-rules`):
 
-- No Prisma in `-api.ts`; no `req` / `res` in `-handler.ts`. Handlers take `companyId` as their
-  first parameter.
+- No Prisma in `-api.ts`; no `req` / `res` in `-handler.ts`.
 - Responses go through `successResponse` (`src/utils/responseHandler.ts`).
 - Express 5 forwards thrown and rejected errors to `errorHandler` - **no try/catch in routes, no
   asyncHandler**. Throw the typed errors in `src/utils/api-errors.ts`.
 - Import Prisma only from `src/config/dbPrisma`. Never `new PrismaClient()`.
-- Every tenant query filters `companyId` **and** `isDeleted: false`. Multi-row writes go in
+- Queries on a table with `isDeleted` filter `isDeleted: false`. Multi-row writes go in
   `$transaction`.
-- Read the signed-in user with `currentUser(req)` / `currentPlatformUser(req)`, never `req.user!`.
-- Cast validated input to its schema type: `req.body as CreateUserBody`, `req.params as IdParam`.
+- Read the signed-in staff member with `currentPlatformUser(req)`, never `req.platformUser!`.
+- Cast validated input to its schema type: `req.body as LoginBody`, `req.params as IdParam`.
+- **Comments are short.** Comment only when the reason is not obvious from the code. One line
+  is best and three lines is the limit. No doc blocks on every function, no comments that restate the code.
+- **Redis only through `src/services/redis/`.** Read [docs/redis/REDIS_SERVICE.md](docs/redis/REDIS_SERVICE.md)
+  first. Never write a Redis helper in a handler or import `redis` from `src/config/redis`; if a
+  function is missing, add a universal one to `redis.service.ts` that takes the key and TTL as parameters.
 
 ## 4. Same change, every time
 
@@ -100,25 +126,27 @@ A change that skips a row below is not finished.
 | You add or change… | Also do |
 |---|---|
 | a route | the chain from SECURITY_RULES.md §1; a public one goes in `PUBLIC_ROUTES` in `scripts/check-route-guards.ts` with a reason |
-| a permission | [docs/permissions/ADDING_A_PERMISSION.md](docs/permissions/ADDING_A_PERMISSION.md) - add it to `permissions.json`, seed it in every environment before the code that checks it ships |
-| a table | `companyId` + `isDeleted` if tenant-owned, `@db.Uuid` ids, a migration via `npm run prisma:migrate -- --name <what>` (commit the SQL) |
+| a permission | [docs/permissions/ADDING_A_PERMISSION.md](docs/permissions/ADDING_A_PERMISSION.md) - add it under its module in `src/db/seed-data/admin-permissions.json` and to the portal's `permissions.config.ts`, seed it in every environment before the code that checks it ships |
+| a table | `@db.Uuid` ids, then `npm run prisma:push`; a migration only when push would lose data (§7) |
+| a table, column, type, nullability, enum or relation | update [docs/db/qwiksoo.eraserdiagram](docs/db/qwiksoo.eraserdiagram) to match `schema.prisma` - entity, fields and relationship lines - and the enum, scope or page tables in [docs/db/README.md](docs/db/README.md). Use the module prefix (`admin_`, `market_`, `finance_`, `content_`, `support_`, `sys_`) for new tables and enums |
 | a domain | `<domain>.routing.ts` and one line in `src/routes/index.ts` |
 | an env var | `src/config/env.ts` (validated, with a default only if one is safe), `.env.example`, and a PR callout |
+| a Redis function | add it to `redis.service.ts` (universal, key and TTL as parameters) and to the table in [docs/redis/REDIS_SERVICE.md](docs/redis/REDIS_SERVICE.md) |
 | a dependency | `npm run check:audit` - accept an advisory only with a reason in `scripts/check-audit.ts` |
 | a cookie-authenticated or browser-called public POST | it is covered by `validateRequestOrigin`. A webhook that cannot send our Origin goes in `EXEMPT_PREFIXES` with how it is authenticated instead |
-| anything from SECURITY_RULES.md §12 (uploads, rich text, sign-up, client logins, ...) | design the control described there first; update §12 when it is built |
+| anything from SECURITY_RULES.md §12 (uploads, rich text, 2FA, ...) | design the control described there first; update §12 when it is built |
 
-The PR description lists every manual deploy step: migrations, `db:seed` for new permissions, env
+The PR description lists every manual deploy step: `prisma:push`, `db:seed` for new permissions, env
 values. The PR template has the checklist.
 
 ## 5. Contracts the frontend depends on
 
-- Permission denied → **403**. A resource the caller may not see (another company's) → **404**.
+- Permission denied → **403**. A missing or deleted resource → **404**.
   Never 401 for either: a 401 makes the portal refresh the session or sign out.
-- `409 REFRESH_IN_PROGRESS` from `/auth/refresh-token` means another tab just refreshed: retry once.
+- `409 REFRESH_IN_PROGRESS` from `/superAdmin/auth/refresh-token` means another tab just refreshed: retry once.
 - Success: `{ success: true, message, data }`. Failure: `{ success: false, code, message, requestId }`.
   Add fields freely; never rename or remove one a client reads.
-- `GET /auth/me` → `data.permissions` is what the portal builds menus from.
+- `GET /superAdmin/auth/me` → `data.permissions` is what the portal builds menus from.
 
 ## 6. Working style
 
@@ -134,10 +162,37 @@ values. The PR template has the checklist.
 - **Check the diff after any scripted edit.** `git diff --stat` is the authority, and every
   changed line should trace back to what was asked.
 
-## 7. Related
+## 7. Database setup and seeding
+
+A fresh or reset database, in this order:
+
+```bash
+npx prisma db push --force-reset   # drops every table and recreates them from schema.prisma (all data is lost)
+npm run db:admin                   # admin permissions, the Super admin role, one super admin; prints id, email, password
+npm run dev
+```
+
+Then sign in to the portal with the printed account and press **Run seeder** on the dashboard
+(super admin only, `POST /superAdmin/seed`). It runs the same code as `npm run db:seed`:
+integrations, email templates and, in development, sample roles, staff and activity.
+
+- Both are idempotent: rows that exist are left alone, so run them again whenever seed data changes.
+- Seeded integrations are saved unchecked (Not connected). Press **Verify** on System > Integrations to put one in use.
+- `db:admin` prints the password only for the development default (`admin@gmail.com` / `Admin@123`).
+  Elsewhere set `SEED_PLATFORM_ADMIN_EMAIL` / `SEED_PLATFORM_ADMIN_PASSWORD` first; it never echoes them.
+- **Schema changes use `npm run prisma:push`, not migrations.** Write a migration only when push
+  would delete data: it warns about data loss (a dropped or renamed column or table, a narrower type,
+  a new required column on a table with rows). Never answer that warning with `--accept-data-loss`.
+  Instead add `prisma/sql/<YYYYMMDDHHmm>_<what>.sql` that keeps the data (for example
+  `ALTER TABLE ... RENAME COLUMN`, or copy then drop), run it in every environment, then `prisma:push`.
+  Note the script in the PR's deploy steps.
+- Seed logic lives in `src/db/seed.ts` only. The API route calls `runSeed()`; never copy a seed step into a handler.
+
+## 8. Related
 
 | Document | What it covers |
 |---|---|
 | [docs/security/SECURITY_RULES.md](docs/security/SECURITY_RULES.md) | the security standard - start here for any route work |
 | [docs/permissions/ADDING_A_PERMISSION.md](docs/permissions/ADDING_A_PERMISSION.md) | where permission names come from and how one reaches each environment |
+| [docs/db/README.md](docs/db/README.md) | the ER diagram: prefixes, enums, what lives in Redis, which page reads which table |
 | [README.md](README.md) | setup and scripts |

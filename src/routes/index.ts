@@ -1,7 +1,6 @@
 import { Router } from "express";
-import authRouting from "./api-webapp/auth/auth.routing";
+import filesRouting from "./api-webapp/files/files.routing";
 import superAdminRouting from "./api-webapp/superAdmin/super-admin.routing";
-import teamRouting from "./api-webapp/team/team.routing";
 
 /**
  * Mounts each domain's aggregator. A new domain gets a `<domain>.routing.ts` and one line here;
@@ -11,8 +10,7 @@ import teamRouting from "./api-webapp/team/team.routing";
  */
 const router = Router();
 
-router.use("/auth", authRouting);
-router.use("/team", teamRouting);
 router.use("/superAdmin", superAdminRouting);
+router.use("/files", filesRouting);
 
 export default router;

@@ -1,6 +1,11 @@
 import { Router } from "express";
 import platformAuthApi from "./auth/platform-auth-api";
-import companiesApi from "./companies/companies-api";
+import emailTemplatesApi from "./email-templates/email-templates-api";
+import integrationsApi from "./integrations/integrations-api";
+import seedApi from "./seed/seed-api";
+import accountApi from "./account/account-api";
+import securityApi from "./security/security-api";
+import teamApi from "./team/team-api";
 
 /**
  * /superAdmin - Qwiksoo staff only. Every route under this folder must be behind
@@ -9,6 +14,11 @@ import companiesApi from "./companies/companies-api";
 const router = Router();
 
 router.use("/auth", platformAuthApi);
-router.use("/companies", companiesApi);
+router.use("/team", teamApi);
+router.use("/security", securityApi);
+router.use("/integrations", integrationsApi);
+router.use("/email-templates", emailTemplatesApi);
+router.use("/seed", seedApi);
+router.use("/account", accountApi);
 
 export default router;

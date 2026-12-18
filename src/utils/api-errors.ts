@@ -8,7 +8,7 @@
  * Status contract the portal relies on (CLAUDE.md §5):
  *   401 - not signed in / session ended. The portal refreshes the session or signs out.
  *   403 - signed in but not allowed. Never 401 for this.
- *   404 - does not exist, or belongs to another company. Never reveal which.
+ *   404 - does not exist, or was deleted.
  */
 
 export class ApiError extends Error {

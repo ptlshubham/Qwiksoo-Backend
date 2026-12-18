@@ -1,0 +1,4 @@
+# Local uploads (FILE_STORAGE=local) are saved here as public/<folder>/<file> and never committed.
+# The API creates this folder at startup; only this file is tracked.
+*
+!.gitignore

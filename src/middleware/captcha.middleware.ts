@@ -6,6 +6,8 @@ import { logger } from "../utils/logger";
  * Requires a valid Cloudflare Turnstile token (`captchaToken` in the body) on public forms and
  * sign-in. Put it after the rate limiters and before validate().
  *
+ * Development (NODE_ENV=development): off, no check and no warning.
+ *
  * Not configured (no TURNSTILE_SECRET_KEY):
  *   - CAPTCHA_ENFORCE=false (default): the request passes and a warning is logged, at most
  *     once a minute per route. This is a FAIL-OPEN gap - the rate limiter is then the only
@@ -32,6 +34,11 @@ export const requireCaptcha: RequestHandler = async (req, res, next) => {
   const refuse = (status: number, code: string, message: string) => {
     res.status(status).json({ success: false, code, message, requestId: req.requestId });
   };
+
+  if (env.NODE_ENV === "development") {
+    next();
+    return;
+  }
 
   if (!env.TURNSTILE_SECRET_KEY) {
     if (env.CAPTCHA_ENFORCE) {

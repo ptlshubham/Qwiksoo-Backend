@@ -25,13 +25,6 @@ const isRouteFile = (rel: string) => rel.startsWith("src/routes/");
 
 const RULES: Rule[] = [
   {
-    id: "tenant-from-request",
-    why: "companyId comes from currentUser(req).companyId, or req.validatedCompanyId after validateCompanyAccess - never from the request (SECURITY_RULES.md §3)",
-    pattern: /\breq\??\.(body|query|params)\??\.companyId\b|\{[^}]*\bcompanyId\b[^}]*\}\s*=\s*req\??\.(body|query|params)\b|\breq\??\.(body|query|params)\??\[\s*["'`]companyId["'`]\s*\]/,
-    appliesTo: anyTs,
-    except: ["src/middleware/company-access.middleware.ts"],
-  },
-  {
     id: "optional-auth",
     why: "there is no optional authentication in this project - it authorises nothing (SECURITY_RULES.md §2)",
     pattern: /optionalAuth/i,

@@ -1,7 +1,7 @@
 name: CI
 
+# Only a push to main runs CI: not other branches, not pull requests.
 on:
-  pull_request:
   push:
     branches: [main]
 
@@ -43,11 +43,11 @@ jobs:
       - name: Route guards
         run: npm run check:route-guards
 
-      # Every requirePermission name exists in the seed. An unknown name denies everyone.
+      # Every requireAdminPermission name exists in the seed. An unknown name denies everyone.
       - name: Permission names
         run: npm run check:permission-names
 
-      # companyId never read from the request, no console, no raw unsafe SQL, layer rules.
+      # No console, no raw unsafe SQL, layer rules.
       - name: Code rules
         run: npm run check:code-rules
 

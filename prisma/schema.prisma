@@ -10,207 +10,329 @@ datasource db {
 }
 
 // ---------------------------------------------------------------------------------------
-// Tenancy
-//
-// Every tenant-owned table carries `companyId` and an `isDeleted` flag, and every query on
-// it filters by both. See docs/security/SECURITY_RULES.md §3.
+// Admin portal staff (Qwiksoo employees: the owner and staff).
+// ER diagram: docs/db/qwiksoo.eraserdiagram. OTP codes, attempt counters and live blocks are
+// in Redis (docs/db/README.md); these tables keep the history.
 // ---------------------------------------------------------------------------------------
 
-/// A customer organisation (tenant).
-model company {
-  id        String    @id @default(uuid()) @db.Uuid
-  name      String    @db.VarChar(255)
-  isActive  Boolean   @default(true)
-  isDeleted Boolean   @default(false)
-  deletedAt DateTime?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-
-  users user[]
-  roles role[]
-
-  @@index([isDeleted, isActive])
+enum admin_user_status {
+  INVITED
+  ACTIVE
+  SUSPENDED
 }
 
-/// A person who signs in to a company. Platform staff are NOT here - see platform_user.
-model user {
-  id           String    @id @default(uuid()) @db.Uuid
-  companyId    String    @db.Uuid
-  roleId       String?   @db.Uuid
-  /// Globally unique because sign-in is by email alone.
-  email        String    @unique @db.VarChar(255)
-  /// bcrypt hash. Never select this into anything that leaves the auth code.
-  passwordHash String    @db.VarChar(255)
-  firstName    String    @db.VarChar(100)
-  lastName     String?   @db.VarChar(100)
-  isActive     Boolean   @default(true)
-  isDeleted    Boolean   @default(false)
-  deletedAt    DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+enum admin_department {
+  LEADERSHIP
+  OPERATIONS
+  SUPPORT
+  CONTENT
+  FINANCE
+  ENGINEERING
+}
 
-  company          company                    @relation(fields: [companyId], references: [id])
-  role             role?                      @relation(fields: [roleId], references: [id], onDelete: SetNull)
-  sessions         login_history[]
-  refreshTokens    refresh_token[]
-  overrides        user_permission_override[] @relation("override_user")
-  grantedOverrides user_permission_override[] @relation("override_granted_by")
+enum admin_permission_action {
+  VIEW
+  CREATE_UPDATE
+  DELETE
+}
 
-  @@index([companyId, isDeleted])
+enum admin_session_end {
+  LOGOUT
+  REVOKED
+  TIMEOUT
+  PASSWORD_CHANGED
+  REUSE_DETECTED
+}
+
+enum admin_attempt_type {
+  PASSWORD
+  OTP_PASSWORD_RESET
+  TWO_FACTOR
+  INVITE_ACCEPT
+}
+
+enum admin_block_subject {
+  USER
+  EMAIL
+  IP
+}
+
+enum admin_block_reason {
+  PASSWORD_ATTEMPTS
+  OTP_ATTEMPTS
+  TWO_FACTOR_ATTEMPTS
+  MANUAL
+}
+
+enum admin_audit_category {
+  SIGN_IN
+  SETTINGS
+  USERS
+  ACCESS
+  EXPORT
+}
+
+model admin_user {
+  id                String            @id @default(uuid()) @db.Uuid
+  roleId            String            @db.Uuid
+  email             String            @unique @db.VarChar(255)
+  /// bcrypt hash. Null until an invited person accepts. Never select it outside the auth code.
+  passwordHash      String?           @db.VarChar(255)
+  name              String            @db.VarChar(150)
+  phone             String?           @db.VarChar(20)
+  /// Storage key (storage.service.ts); the API answers with fileUrl(avatarKey).
+  avatarKey         String?           @db.VarChar(500)
+  jobTitle          String?           @db.VarChar(100)
+  department        admin_department
+  status            admin_user_status @default(INVITED)
+  twoFactorEnabled  Boolean           @default(false)
+  /// Encrypted TOTP secret. Never select it outside the auth code.
+  twoFactorSecret   String?           @db.VarChar(255)
+  notifyAssigned    Boolean           @default(true)
+  notifyDigest      Boolean           @default(true)
+  notifyUrgent      Boolean           @default(false)
+  passwordChangedAt DateTime?
+  lastActiveAt      DateTime?
+  invitedById       String?           @db.Uuid
+  isDeleted         Boolean           @default(false)
+  deletedAt         DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  role           admin_role               @relation(fields: [roleId], references: [id])
+  invitedBy      admin_user?              @relation("admin_user_invited_by", fields: [invitedById], references: [id], onDelete: SetNull)
+  invitees       admin_user[]             @relation("admin_user_invited_by")
+  sessions       admin_login_history[]
+  refreshTokens  admin_refresh_token[]
+  loginAttempts  admin_login_attempt[]
+  blocks         admin_block_list[]       @relation("admin_block_user")
+  blocksPlaced   admin_block_list[]       @relation("admin_block_blocked_by")
+  blocksLifted   admin_block_list[]       @relation("admin_block_unblocked_by")
+  auditLogs      admin_audit_log[]
+  integrations   sys_integration[]
+  emailTemplates content_email_template[]
+
   @@index([roleId])
+  @@index([isDeleted, status])
 }
 
-// ---------------------------------------------------------------------------------------
-// RBAC. The only code that decides a grant is src/services/rbac/permission-check.service.ts.
-// ---------------------------------------------------------------------------------------
-
-/// A company's own role. Roles never cross companies.
-model role {
-  id        String   @id @default(uuid()) @db.Uuid
-  companyId String   @db.Uuid
-  name      String   @db.VarChar(100)
-  /// The company owner's role: holds every permission, minus any DENY override on the user.
-  isOwner   Boolean  @default(false)
-  isDeleted Boolean  @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  company     company           @relation(fields: [companyId], references: [id])
-  users       user[]
-  permissions role_permission[]
-
-  @@unique([companyId, name])
-}
-
-/// Seeded from src/db/seed-data/permissions.json. Names are `<module>.<resource>.<action>`.
-model permission {
+/// "Super admin" is seeded with isLocked: every permission, can't be edited or deleted.
+model admin_role {
   id          String   @id @default(uuid()) @db.Uuid
-  name        String   @unique @db.VarChar(150)
-  description String   @db.VarChar(255)
-  isActive    Boolean  @default(true)
+  name        String   @unique @db.VarChar(100)
+  description String   @default("") @db.VarChar(255)
+  isLocked    Boolean  @default(false)
+  isDeleted   Boolean  @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  roles     role_permission[]
-  overrides user_permission_override[]
+  users       admin_user[]
+  permissions admin_role_permission[]
 }
 
-model role_permission {
+/// Names are `<module>.<resource>.<action>`, matching the portal's PERMISSION_GROUPS.
+model admin_permission {
+  id          String                  @id @default(uuid()) @db.Uuid
+  name        String                  @unique @db.VarChar(150)
+  module      String                  @db.VarChar(50)
+  resource    String                  @db.VarChar(50)
+  action      admin_permission_action
+  description String                  @db.VarChar(255)
+  isActive    Boolean                 @default(true)
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
+
+  roles admin_role_permission[]
+
+  @@index([module])
+}
+
+model admin_role_permission {
   roleId       String   @db.Uuid
   permissionId String   @db.Uuid
   createdAt    DateTime @default(now())
 
-  role       role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  permission permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  role       admin_role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission admin_permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
 
   @@id([roleId, permissionId])
   @@index([permissionId])
 }
 
-enum permission_effect {
-  ALLOW
-  DENY
-}
-
-/// A per-person exception to their role. DENY beats everything, including the owner role.
-model user_permission_override {
-  id           String            @id @default(uuid()) @db.Uuid
-  userId       String            @db.Uuid
-  permissionId String            @db.Uuid
-  effect       permission_effect
-  reason       String?           @db.VarChar(255)
-  /// Null = never expires.
-  expiresAt    DateTime?
-  grantedById  String?           @db.Uuid
-  createdAt    DateTime          @default(now())
-  updatedAt    DateTime          @updatedAt
-
-  user       user       @relation("override_user", fields: [userId], references: [id], onDelete: Cascade)
-  grantedBy  user?      @relation("override_granted_by", fields: [grantedById], references: [id], onDelete: SetNull)
-  permission permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, permissionId])
-  @@index([permissionId])
-}
-
-// ---------------------------------------------------------------------------------------
-// Company-user sessions
-// ---------------------------------------------------------------------------------------
-
-/// One row per signed-in session. authMiddleware reads it on every request, so setting
-/// logoutTime ends the session immediately, whatever the access token's expiry says.
-model login_history {
-  id         String    @id @default(uuid()) @db.Uuid
-  userId     String    @db.Uuid
+/// One row per signed-in session. The admin middleware reads it on every request, so setting
+/// logoutTime ends the session immediately.
+model admin_login_history {
+  id           String             @id @default(uuid()) @db.Uuid
+  adminUserId  String             @db.Uuid
   /// The session id, carried as `jti` in every access token of this session.
-  tokenId    String    @unique @db.VarChar(64)
-  loginTime  DateTime  @default(now())
-  logoutTime DateTime?
-  ipAddress  String?   @db.VarChar(45)
-  userAgent  String?   @db.VarChar(500)
+  tokenId      String             @unique @db.VarChar(64)
+  loginTime    DateTime           @default(now())
+  lastActiveAt DateTime           @default(now())
+  logoutTime   DateTime?
+  endReason    admin_session_end?
+  ipAddress    String?            @db.VarChar(45)
+  userAgent    String?            @db.VarChar(500)
+  device       String?            @db.VarChar(100)
+  browser      String?            @db.VarChar(100)
+  location     String?            @db.VarChar(150)
 
-  user          user            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  refreshTokens refresh_token[]
+  adminUser     admin_user            @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+  refreshTokens admin_refresh_token[]
 
-  @@index([userId, logoutTime])
+  @@index([adminUserId, logoutTime])
 }
 
-/// Opaque refresh tokens. Only the SHA-256 hash is stored, so reading this table does not
-/// hand out live sessions.
-model refresh_token {
-  id         String    @id @default(uuid()) @db.Uuid
-  userId     String    @db.Uuid
-  sessionJti String    @db.VarChar(64)
-  tokenHash  String    @unique @db.Char(64)
-  expiresAt  DateTime
-  /// Set when this token was exchanged for a newer one. Presenting it again later is reuse.
-  rotatedAt  DateTime?
-  /// Set when the session ended: logout, reuse detected, account removed.
-  revokedAt  DateTime?
-  createdAt  DateTime  @default(now())
+/// Opaque refresh tokens; only the SHA-256 hash is stored.
+model admin_refresh_token {
+  id          String    @id @default(uuid()) @db.Uuid
+  adminUserId String    @db.Uuid
+  sessionJti  String    @db.VarChar(64)
+  tokenHash   String    @unique @db.Char(64)
+  expiresAt   DateTime
+  /// Set when exchanged for a newer one. Presenting it again later is reuse.
+  rotatedAt   DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
 
-  user    user          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  session login_history @relation(fields: [sessionJti], references: [tokenId], onDelete: Cascade)
+  adminUser admin_user          @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+  session   admin_login_history @relation(fields: [sessionJti], references: [tokenId], onDelete: Cascade)
 
   @@index([sessionJti])
-  @@index([userId])
+  @@index([adminUserId])
+}
+
+/// Every password, OTP and 2FA try. attemptNo is the Redis counter at the time of the try.
+model admin_login_attempt {
+  id            String             @id @default(uuid()) @db.Uuid
+  adminUserId   String?            @db.Uuid
+  email         String?            @db.VarChar(255)
+  attemptType   admin_attempt_type
+  success       Boolean
+  failureReason String?            @db.VarChar(50)
+  attemptNo     Int
+  causedBlock   Boolean            @default(false)
+  ipAddress     String?            @db.VarChar(45)
+  userAgent     String?            @db.VarChar(500)
+  createdAt     DateTime           @default(now())
+
+  adminUser admin_user? @relation(fields: [adminUserId], references: [id], onDelete: SetNull)
+
+  @@index([adminUserId, createdAt])
+  @@index([createdAt])
+}
+
+/// Block history. The live block is the Redis key; unblocking deletes it and sets unblockedAt.
+model admin_block_list {
+  id            String              @id @default(uuid()) @db.Uuid
+  subjectType   admin_block_subject
+  subjectValue  String              @db.VarChar(255)
+  adminUserId   String?             @db.Uuid
+  reason        admin_block_reason
+  failedCount   Int                 @default(0)
+  /// Null = until someone unblocks.
+  blockedUntil  DateTime?
+  blockedById   String?             @db.Uuid
+  unblockedById String?             @db.Uuid
+  unblockedAt   DateTime?
+  createdAt     DateTime            @default(now())
+
+  adminUser   admin_user? @relation("admin_block_user", fields: [adminUserId], references: [id], onDelete: SetNull)
+  blockedBy   admin_user? @relation("admin_block_blocked_by", fields: [blockedById], references: [id], onDelete: SetNull)
+  unblockedBy admin_user? @relation("admin_block_unblocked_by", fields: [unblockedById], references: [id], onDelete: SetNull)
+
+  @@index([subjectType, subjectValue])
+  @@index([unblockedAt, blockedUntil])
+}
+
+/// Who did what. Name and role are copied in so the row stays readable after the person changes.
+model admin_audit_log {
+  id          String               @id @default(uuid()) @db.Uuid
+  actorId     String?              @db.Uuid
+  actorName   String               @db.VarChar(150)
+  actorRole   String               @db.VarChar(100)
+  category    admin_audit_category
+  action      String               @db.VarChar(100)
+  targetType  String?              @db.VarChar(50)
+  targetId    String?              @db.VarChar(64)
+  targetLabel String?              @db.VarChar(255)
+  failed      Boolean              @default(false)
+  metadata    Json?
+  ipAddress   String?              @db.VarChar(45)
+  userAgent   String?              @db.VarChar(500)
+  createdAt   DateTime             @default(now())
+
+  actor admin_user? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([category, createdAt])
 }
 
 // ---------------------------------------------------------------------------------------
-// Platform staff (Qwiksoo employees). Separate table, secret, middleware and session table
-// from company users - SECURITY_RULES.md §4. A company owner is never a platform user.
+// System: third-party integrations. What each provider needs (fields, labels, services) is in
+// code: src/services/integrations/integration.service.ts. One row per saved connection; a
+// provider can have many (clones). The one in use per service is kept in Redis.
 // ---------------------------------------------------------------------------------------
 
-enum platform_role {
-  SUPER_ADMIN
-  SUPPORT
+enum sys_integration_status {
+  CONNECTED
+  NOT_CONNECTED
+  ERROR
 }
 
-model platform_user {
-  id           String        @id @default(uuid()) @db.Uuid
-  email        String        @unique @db.VarChar(255)
-  passwordHash String        @db.VarChar(255)
-  name         String        @db.VarChar(150)
-  role         platform_role @default(SUPPORT)
-  isActive     Boolean       @default(true)
-  isDeleted    Boolean       @default(false)
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
-
-  sessions platform_login_history[]
+enum sys_integration_mode {
+  TEST
+  LIVE
 }
 
-model platform_login_history {
-  id             String    @id @default(uuid()) @db.Uuid
-  platformUserId String    @db.Uuid
-  /// The session id, carried as `jti` in the platform access token.
-  tokenId        String    @unique @db.VarChar(64)
-  loginTime      DateTime  @default(now())
-  logoutTime     DateTime?
-  ipAddress      String?   @db.VarChar(45)
-  userAgent      String?   @db.VarChar(500)
+model sys_integration {
+  id             String                 @id @default(uuid()) @db.Uuid
+  /// What it is for: payments, email, sms, storage, push.
+  service        String                 @db.VarChar(30)
+  /// The provider code from the catalog, e.g. "smtp".
+  provider       String                 @db.VarChar(30)
+  name           String                 @db.VarChar(80)
+  /// { values: { field: value }, secrets: { field: { value, updatedAt } } }. Never returned whole.
+  settings       Json                   @default("{}")
+  mode           sys_integration_mode?
+  /// The admin's on/off switch.
+  isActive       Boolean                @default(false)
+  status         sys_integration_status @default(NOT_CONNECTED)
+  lastError      String?                @db.VarChar(500)
+  lastVerifiedAt DateTime?
+  /// Set when it is saved or switched on and its check passes. The latest one in a service is in use.
+  activatedAt    DateTime?
+  updatedById    String?                @db.Uuid
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
 
-  platformUser platform_user @relation(fields: [platformUserId], references: [id], onDelete: Cascade)
+  updatedBy admin_user? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
 
-  @@index([platformUserId, logoutTime])
+  @@index([service, isActive])
+}
+
+// =============================================================== content_
+
+enum content_template_status {
+  ACTIVE
+  DRAFT
+}
+
+/// The content an admin wrote for one email. Which emails exist and their variables live in
+/// services/mail/email-template.service.ts; a template with no row here is "not created".
+model content_email_template {
+  id          String                  @id @default(uuid()) @db.Uuid
+  /// The registry name, e.g. "admin-invite".
+  name        String                  @unique @db.VarChar(60)
+  subject     String                  @db.VarChar(200)
+  preheader   String                  @default("") @db.VarChar(200)
+  /// HTML with {{variables}}. With useLayout it goes inside the shared layout; without, it is the whole email.
+  body        String                  @db.Text
+  useLayout   Boolean                 @default(true)
+  status      content_template_status @default(DRAFT)
+  updatedById String?                 @db.Uuid
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
+
+  updatedBy admin_user? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
 }

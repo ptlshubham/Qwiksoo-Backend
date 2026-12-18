@@ -1,5 +1,5 @@
 import type { Request, RequestHandler, Response } from "express";
-import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 
 /**
  * Rate limiters. Any endpoint that is unauthenticated, checks a credential, sends an email or
@@ -50,6 +50,14 @@ const limiter = (options: {
     },
   });
 
+/** File uploads by a signed-in person (storage costs money). Goes after the auth guard. */
+export const uploadLimiter = limiter({
+  windowMs: 15 * MINUTE,
+  limit: 20,
+  key: (req) => (req.platformUser ? `admin:${req.platformUser.id}` : byIp(req)),
+  message: "Too many uploads. Please try again in a few minutes.",
+});
+
 /** Credential endpoints (login, password reset, 2FA): one network's total budget. */
 export const authLimiter = limiter({
   windowMs: 15 * MINUTE,
@@ -72,7 +80,7 @@ export const loginLockoutLimiter = limiter({
   message: "Too many failed sign-in attempts. Please try again in 15 minutes.",
 });
 
-/** POST /auth/refresh-token. Generous: every open tab refreshes. */
+/** POST /superAdmin/auth/refresh-token. Generous: every open tab refreshes. */
 export const refreshLimiter = limiter({
   windowMs: 15 * MINUTE,
   limit: 300,
@@ -102,6 +110,22 @@ export const publicFormLimiter = limiter({
   limit: 20,
   key: byIp,
   message: "Too many submissions. Please try again later.",
+});
+
+/** Public file links (/files/<key>). Loose: a page can show many images, and browsers cache the redirect. */
+export const fileLimiter = limiter({
+  windowMs: MINUTE,
+  limit: 600,
+  key: byIp,
+  message: "Too many file requests. Please try again in a minute.",
+});
+
+/** Test emails from the admin portal: each one reaches a real inbox. */
+export const testEmailLimiter = limiter({
+  windowMs: 15 * MINUTE,
+  limit: 20,
+  key: byIp,
+  message: "Too many test emails. Please try again in 15 minutes.",
 });
 
 /** Platform staff sign-in. Staff are few; this is tight on purpose. */

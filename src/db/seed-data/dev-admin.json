@@ -1,0 +1,64 @@
+{
+  "roles": [
+    {
+      "name": "Operations manager",
+      "description": "Runs the marketplace day to day: reviews tasks, follows orders, looks after users.",
+      "permissions": [
+        "insights.*.view",
+        "marketplace.*.*",
+        "customers.users.view",
+        "customers.users.create_update",
+        "customers.addresses.view",
+        "team.employees.view",
+        "support.helpdesk.*",
+        "support.contact.*",
+        "support.notifications.*",
+        "system.health.view",
+        "system.monitoring.view"
+      ]
+    },
+    {
+      "name": "Support agent",
+      "description": "Answers tickets and contact messages, and looks up tasks and users to help.",
+      "permissions": [
+        "insights.dashboard.view",
+        "marketplace.tasks.view",
+        "marketplace.orders.view",
+        "marketplace.offers.view",
+        "customers.users.view",
+        "customers.users.create_update",
+        "customers.addresses.view",
+        "support.helpdesk.*",
+        "support.help_center.view",
+        "support.contact.*"
+      ]
+    },
+    {
+      "name": "Content editor",
+      "description": "Writes blogs, website pages, FAQs and help articles, and keeps the SEO up to date.",
+      "permissions": ["insights.dashboard.view", "content.*.*", "support.help_center.*", "support.notifications.view"]
+    },
+    {
+      "name": "Finance analyst",
+      "description": "Looks after payment methods, payouts, GST and the money side of analytics.",
+      "permissions": ["insights.*.view", "finance.*.*", "customers.users.view", "marketplace.orders.view"]
+    },
+    {
+      "name": "Read only",
+      "description": "Can see every page but can't change anything. For auditors and new joiners.",
+      "permissions": ["*.*.view"]
+    }
+  ],
+  "staff": [
+    { "name": "Priya Raghavan", "role": "Super admin", "department": "ENGINEERING", "status": "ACTIVE", "jobTitle": "Head of engineering" },
+    { "name": "Kabir Malhotra", "role": "Operations manager", "department": "OPERATIONS", "status": "ACTIVE", "jobTitle": "Operations manager" },
+    { "name": "Sanya Kapoor", "role": "Operations manager", "department": "OPERATIONS", "status": "ACTIVE", "jobTitle": "Operations lead" },
+    { "name": "Deepak Choudhary", "role": "Support agent", "department": "SUPPORT", "status": "ACTIVE", "jobTitle": "Support agent" },
+    { "name": "Fatima Sayed", "role": "Support agent", "department": "SUPPORT", "status": "ACTIVE", "jobTitle": "Support agent" },
+    { "name": "Ritika Sen", "role": "Support agent", "department": "SUPPORT", "status": "INVITED", "jobTitle": null },
+    { "name": "Harsh Vardhan", "role": "Support agent", "department": "SUPPORT", "status": "SUSPENDED", "jobTitle": "Support agent" },
+    { "name": "Ayesha Siddiqui", "role": "Content editor", "department": "CONTENT", "status": "ACTIVE", "jobTitle": "Content lead" },
+    { "name": "Rajesh Pillai", "role": "Finance analyst", "department": "FINANCE", "status": "ACTIVE", "jobTitle": "Finance analyst" },
+    { "name": "Tenzin Dorje", "role": "Read only", "department": "ENGINEERING", "status": "ACTIVE", "jobTitle": "Auditor" }
+  ]
+}
