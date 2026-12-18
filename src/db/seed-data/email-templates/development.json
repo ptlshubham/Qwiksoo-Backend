@@ -1,0 +1,19 @@
+{
+  "readme": "Starting content for the email templates db:seed creates. Names must be in EMAIL_TEMPLATES (services/mail/email-template.service.ts). A template that already exists is never changed.",
+  "templates": [
+    {
+      "name": "admin-reset-code",
+      "status": "active",
+      "subject": "Your Qwiksoo password reset code",
+      "preheader": "Use this code to choose a new password.",
+      "body": "<h1>Reset your password</h1>\n<p>Hi {{name}},</p>\n<p>Your code is <strong>{{code}}</strong>. It works for {{minutes}} minutes.</p>\n<p>If you didn't ask to reset your password, you can ignore this email.</p>\n<p>Thanks,<br>The Qwiksoo team</p>"
+    },
+    {
+      "name": "admin-invite",
+      "status": "active",
+      "subject": "You're invited to the Qwiksoo admin portal",
+      "preheader": "Set your password to get started.",
+      "body": "<h1>Join the Qwiksoo admin portal</h1>\n<p>Hi {{name}},</p>\n<p>You've been invited to the Qwiksoo admin portal.</p>\n<p><a class=\"button\" href=\"{{invite_link}}\">Accept your invite</a></p>\n<p>The link works for {{days}} days.</p>\n<p>Thanks,<br>The Qwiksoo team</p>"
+    }
+  ]
+}

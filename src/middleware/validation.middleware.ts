@@ -5,7 +5,7 @@ import type { ZodError, ZodType } from "zod";
  * Validates params, query and body with zod and REPLACES them with the parsed output.
  *
  * Replacing matters: zod strips keys the schema does not declare, so a body carrying
- * `companyId`, `isOwner` or `roleId` that the schema does not list never reaches the handler.
+ * `isSuperAdmin` or `roleId` that the schema does not list never reaches the handler.
  * The schema is the field allow-list - do not spread the raw request into a Prisma call.
  *
  * Every route that reads params, query or body uses this (CLAUDE.md §1). In the route, cast

@@ -10,11 +10,15 @@ export const paginationQuerySchema = z.object({
 
 export const searchTermSchema = z.string().trim().max(100).optional();
 
-/** A new password. bcrypt ignores everything past 72 bytes, so longer is refused, not truncated. */
+/** A new password: 8 to 16 characters with upper and lower case, a number and a symbol. Same rules as the portal. */
 export const newPasswordSchema = z
   .string()
-  .min(12, "Use at least 12 characters")
-  .refine((value) => Buffer.byteLength(value, "utf8") <= 72, "Use at most 72 bytes");
+  .min(8, "Use 8 to 16 characters")
+  .max(16, "Use 8 to 16 characters")
+  .regex(/[a-z]/, "Add a lowercase letter")
+  .regex(/[A-Z]/, "Add an uppercase letter")
+  .regex(/\d/, "Add a number")
+  .regex(/[^A-Za-z0-9]/, "Add a symbol");
 
 /** Trimmed and lowercased before the format check, so " Ann@X.com" is stored as "ann@x.com". */
 export const emailSchema = z.string().trim().toLowerCase().max(255).pipe(z.email("Enter a valid email"));

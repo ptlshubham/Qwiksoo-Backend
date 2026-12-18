@@ -1,0 +1,701 @@
+entity-relationship-diagram
+
+title Qwiksoo - full database
+notation crows-feet
+
+// Read docs/db/README.md first: prefixes, enums, what lives in Redis, built vs planned.
+// text_array = Postgres text[] (Prisma String[]). Money is decimal(12,2) in rupees.
+// Admin portal only. appUserId / authorAppUserId / linkedTaskId have no relation yet: they link to the mobile app tables when those are added.
+
+// =============================================================== admin_ : portal staff (blue)
+
+admin_user [icon: user, color: blue] {
+  id uuid pk
+  roleId uuid fk
+  email varchar(255) unique
+  passwordHash varchar(255) null
+  name varchar(150)
+  phone varchar(20) null
+  avatarKey varchar(500) null
+  jobTitle varchar(100) null
+  department admin_department
+  status admin_user_status
+  twoFactorEnabled boolean
+  twoFactorSecret varchar(255) null
+  notifyAssigned boolean
+  notifyDigest boolean
+  notifyUrgent boolean
+  passwordChangedAt timestamp null
+  lastActiveAt timestamp null
+  invitedById uuid fk null
+  isDeleted boolean
+  deletedAt timestamp null
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+admin_role [icon: shield, color: blue] {
+  id uuid pk
+  name varchar(100) unique
+  description varchar(255)
+  isLocked boolean
+  isDeleted boolean
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+admin_permission [icon: key, color: blue] {
+  id uuid pk
+  name varchar(150) unique
+  module varchar(50)
+  resource varchar(50)
+  action admin_permission_action
+  description varchar(255)
+  isActive boolean
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+admin_role_permission [icon: link, color: blue] {
+  roleId uuid pk fk
+  permissionId uuid pk fk
+  createdAt timestamp
+}
+
+admin_login_history [icon: monitor, color: blue] {
+  id uuid pk
+  adminUserId uuid fk
+  tokenId varchar(64) unique
+  loginTime timestamp
+  lastActiveAt timestamp
+  logoutTime timestamp null
+  endReason admin_session_end null
+  ipAddress varchar(45) null
+  userAgent varchar(500) null
+  device varchar(100) null
+  browser varchar(100) null
+  location varchar(150) null
+}
+
+admin_refresh_token [icon: refresh-cw, color: blue] {
+  id uuid pk
+  adminUserId uuid fk
+  sessionJti varchar(64) fk
+  tokenHash char(64) unique
+  expiresAt timestamp
+  rotatedAt timestamp null
+  revokedAt timestamp null
+  createdAt timestamp
+}
+
+admin_login_attempt [icon: log-in, color: blue] {
+  id uuid pk
+  adminUserId uuid fk null
+  email varchar(255) null
+  attemptType admin_attempt_type
+  success boolean
+  failureReason varchar(50) null
+  attemptNo int
+  causedBlock boolean
+  ipAddress varchar(45) null
+  userAgent varchar(500) null
+  createdAt timestamp
+}
+
+admin_block_list [icon: slash, color: blue] {
+  id uuid pk
+  subjectType admin_block_subject
+  subjectValue varchar(255)
+  adminUserId uuid fk null
+  reason admin_block_reason
+  failedCount int
+  blockedUntil timestamp null
+  blockedById uuid fk null
+  unblockedById uuid fk null
+  unblockedAt timestamp null
+  createdAt timestamp
+}
+
+admin_audit_log [icon: file-text, color: blue] {
+  id uuid pk
+  actorId uuid fk null
+  actorName varchar(150)
+  actorRole varchar(100)
+  category admin_audit_category
+  action varchar(100)
+  targetType varchar(50) null
+  targetId varchar(64) null
+  targetLabel varchar(255) null
+  failed boolean
+  metadata json null
+  ipAddress varchar(45) null
+  userAgent varchar(500) null
+  createdAt timestamp
+}
+
+// =============================================================== market_ : categories and reasons the portal manages (orange)
+
+market_category_group [icon: folder, color: orange] {
+  id uuid pk
+  name varchar(100) unique
+  description varchar(255)
+  sortOrder int
+  isDeleted boolean
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+market_category [icon: grid, color: orange] {
+  id uuid pk
+  groupId uuid fk
+  name varchar(100) unique
+  icon varchar(50)
+  description varchar(255)
+  placeType market_place_type
+  startingPrice decimal(12,2)
+  commissionPercent decimal(5,2)
+  isVisible boolean
+  sortOrder int
+  updatedById uuid fk null
+  isDeleted boolean
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+market_reason [icon: list, color: orange] {
+  id uuid pk
+  type market_reason_type
+  code varchar(50)
+  label varchar(150)
+  description varchar(255) null
+  sortOrder int
+  isActive boolean
+}
+
+// =============================================================== finance_ : payment, payout and tax settings (yellow)
+
+finance_payment_method [icon: credit-card, color: yellow] {
+  code varchar(30) pk
+  name varchar(100)
+  description varchar(255)
+  icon varchar(50)
+  isEnabled boolean
+  gateway varchar(50)
+  feePercent decimal(5,2)
+  minAmount decimal(12,2)
+  maxAmount decimal(12,2)
+  sortOrder int
+  updatedById uuid fk null
+  updatedAt timestamp
+}
+
+finance_payout_setting [icon: calendar, color: yellow] {
+  id int pk
+  schedule finance_payout_schedule
+  weeklyDay varchar(10) null
+  minimumPayout decimal(12,2)
+  bankTransferEnabled boolean
+  upiEnabled boolean
+  holdDays int
+  updatedById uuid fk null
+  updatedAt timestamp
+}
+
+finance_tax_setting [icon: percent, color: yellow] {
+  id int pk
+  legalName varchar(255)
+  gstin varchar(15)
+  pan varchar(10)
+  state varchar(100)
+  address varchar(500)
+  gstRate decimal(5,2)
+  platformFeePercent decimal(5,2)
+  tdsRate decimal(5,2)
+  invoicePrefix varchar(30)
+  nextInvoiceNo int
+  pricesIncludeGst boolean
+  updatedById uuid fk null
+  updatedAt timestamp
+}
+
+// =============================================================== content_ : website and app copy (purple)
+
+content_blog_category [icon: folder, color: purple] {
+  id uuid pk
+  name varchar(100) unique
+  slug varchar(120) unique
+  sortOrder int
+  isDeleted boolean
+}
+
+content_blog_post [icon: edit-3, color: purple] {
+  id uuid pk
+  categoryId uuid fk
+  authorId uuid fk
+  title varchar(200)
+  slug varchar(220) unique
+  excerpt varchar(500)
+  body text
+  tags text_array
+  status content_publish_status
+  publishAt timestamp null
+  views int
+  readMinutes int
+  coverTone content_cover_tone
+  coverIcon varchar(50)
+  coverImageUrl varchar(500) null
+  seoTitle varchar(200)
+  seoDescription varchar(320)
+  updatedById uuid fk null
+  isDeleted boolean
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+content_cms_page [icon: file, color: purple] {
+  id uuid pk
+  title varchar(200)
+  slug varchar(220) unique
+  audience content_cms_audience
+  description varchar(255)
+  icon varchar(50)
+  status content_page_status
+  currentVersion int
+  body text
+  updatedById uuid fk null
+  isDeleted boolean
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+content_cms_page_version [icon: clock, color: purple] {
+  id uuid pk
+  pageId uuid fk
+  version int
+  body text
+  note varchar(255)
+  createdById uuid fk
+  createdAt timestamp
+}
+
+content_faq_group [icon: folder, color: purple] {
+  id uuid pk
+  code varchar(30) unique
+  label varchar(100)
+  sortOrder int
+}
+
+content_faq [icon: help-circle, color: purple] {
+  id uuid pk
+  groupId uuid fk
+  question varchar(300)
+  answer text
+  isVisible boolean
+  sortOrder int
+  updatedById uuid fk null
+  isDeleted boolean
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+content_feedback [icon: thumbs-up, color: purple] {
+  id uuid pk
+  targetType content_feedback_target
+  targetId uuid
+  appUserId uuid null
+  helpful boolean
+  createdAt timestamp
+}
+
+content_seo_setting [icon: search, color: purple] {
+  id int pk
+  siteName varchar(100)
+  titleTemplate varchar(150)
+  description varchar(320)
+  ogImageUrl varchar(500) null
+  twitterHandle varchar(50)
+  canonicalHost varchar(255)
+  robotsTxt text
+  sitemapAutoGenerate boolean
+  sitemapLastGeneratedAt timestamp null
+  sitemapUrlCount int
+  updatedById uuid fk null
+  updatedAt timestamp
+}
+
+content_seo_page [icon: globe, color: purple] {
+  id uuid pk
+  path varchar(255) unique
+  name varchar(100)
+  title varchar(200)
+  description varchar(320)
+  isIndexed boolean
+  updatedById uuid fk null
+  updatedAt timestamp
+}
+
+content_email_template [icon: mail, color: purple] {
+  id uuid pk
+  name varchar(60) unique
+  subject varchar(200)
+  preheader varchar(200)
+  body text
+  useLayout boolean
+  status content_template_status
+  updatedById uuid fk null
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+content_release [icon: git-commit, color: purple] {
+  id uuid pk
+  version varchar(20)
+  title varchar(200)
+  releaseDate date
+  platform content_release_platform
+  isPublished boolean
+  createdById uuid fk
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+content_release_change [icon: list, color: purple] {
+  id uuid pk
+  releaseId uuid fk
+  kind content_change_kind
+  text varchar(500)
+  sortOrder int
+}
+
+// =============================================================== support_ : help desk and messages (red)
+
+support_ticket_category [icon: folder, color: red] {
+  id uuid pk
+  name varchar(100) unique
+  sortOrder int
+  isActive boolean
+}
+
+support_ticket [icon: life-buoy, color: red] {
+  id uuid pk
+  number int unique
+  appUserId uuid null
+  requesterName varchar(150)
+  requesterEmail varchar(255)
+  subject varchar(255)
+  categoryId uuid fk
+  channel support_ticket_channel
+  status support_ticket_status
+  priority support_ticket_priority
+  assigneeId uuid fk null
+  linkedTaskId uuid null
+  isUnread boolean
+  firstReplyAt timestamp null
+  resolvedAt timestamp null
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+support_ticket_message [icon: message-square, color: red] {
+  id uuid pk
+  ticketId uuid fk
+  kind support_message_kind
+  authorAdminId uuid fk null
+  authorAppUserId uuid null
+  authorName varchar(150)
+  body text
+  createdAt timestamp
+}
+
+support_ticket_attachment [icon: paperclip, color: red] {
+  id uuid pk
+  messageId uuid fk
+  fileName varchar(255)
+  fileUrl varchar(500)
+  mimeType varchar(100)
+  sizeKb int
+  createdAt timestamp
+}
+
+support_canned_reply [icon: copy, color: red] {
+  id uuid pk
+  title varchar(150)
+  body text
+  createdById uuid fk
+  isDeleted boolean
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+support_help_category [icon: book, color: red] {
+  id uuid pk
+  name varchar(100) unique
+  icon varchar(50)
+  description varchar(255)
+  sortOrder int
+  isDeleted boolean
+}
+
+support_help_article [icon: book-open, color: red] {
+  id uuid pk
+  categoryId uuid fk
+  title varchar(200)
+  audience support_article_audience
+  body text
+  isPublished boolean
+  views int
+  updatedById uuid fk null
+  isDeleted boolean
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+support_contact_message [icon: inbox, color: red] {
+  id uuid pk
+  name varchar(150)
+  email varchar(255)
+  phone varchar(20) null
+  company varchar(150) null
+  topic support_contact_topic
+  message text
+  page varchar(255)
+  status support_contact_status
+  ipAddress varchar(45) null
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+support_contact_reply [icon: corner-up-left, color: red] {
+  id uuid pk
+  contactMessageId uuid fk unique
+  subject varchar(200)
+  body text
+  sentById uuid fk
+  sentAt timestamp
+}
+
+support_push_notification [icon: bell, color: red] {
+  id uuid pk
+  title varchar(100)
+  body varchar(250)
+  audience support_push_audience
+  cities text_array
+  deepLinkScreenId uuid fk
+  imageUrl varchar(500) null
+  sendAt timestamp
+  status support_push_status
+  targetedCount int
+  deliveredCount int
+  openedCount int
+  sentAt timestamp null
+  createdById uuid fk
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+support_deep_link_screen [icon: external-link, color: red] {
+  id uuid pk
+  route varchar(150) unique
+  label varchar(100)
+  isActive boolean
+}
+
+// =============================================================== sys_ : apps, integrations, operations (gray)
+
+sys_app_platform_setting [icon: smartphone, color: gray] {
+  platform sys_app_platform pk
+  minimumVersion varchar(20)
+  forceUpdate boolean
+  storeUrl varchar(500)
+  updatedById uuid fk null
+  updatedAt timestamp
+}
+
+sys_app_release [icon: package, color: gray] {
+  id uuid pk
+  platform sys_app_platform fk
+  version varchar(20)
+  build int
+  updateType sys_update_type
+  status sys_release_status
+  rolloutPercent int
+  notes text
+  releasedById uuid fk
+  releasedAt timestamp
+  updatedAt timestamp
+}
+
+sys_integration [icon: zap, color: gray] {
+  id uuid pk
+  service varchar(30)
+  provider varchar(30)
+  name varchar(80)
+  settings json
+  mode sys_integration_mode null
+  isActive boolean
+  status sys_integration_status
+  lastError varchar(500) null
+  lastVerifiedAt timestamp null
+  activatedAt timestamp null
+  updatedById uuid fk null
+  createdAt timestamp
+  updatedAt timestamp
+}
+
+sys_service [icon: server, color: gray] {
+  id uuid pk
+  name varchar(100)
+  target varchar(255)
+  icon varchar(50)
+  sortOrder int
+  isActive boolean
+}
+
+sys_service_day [icon: bar-chart-2, color: gray] {
+  serviceId uuid pk fk
+  day date pk
+  state sys_service_state
+  p95Ms int
+  uptimePercent decimal(5,2)
+}
+
+sys_incident [icon: alert-triangle, color: gray] {
+  id uuid pk
+  serviceId uuid fk
+  title varchar(200)
+  impact sys_incident_impact
+  state sys_incident_state
+  summary text
+  startedAt timestamp
+  resolvedAt timestamp null
+  createdById uuid fk null
+  updatedAt timestamp
+}
+
+sys_error_group [icon: alert-octagon, color: gray] {
+  id uuid pk
+  fingerprint char(64) unique
+  level sys_error_level
+  source sys_error_source
+  type varchar(150)
+  message varchar(1000)
+  location varchar(255)
+  status sys_error_status
+  occurrences int
+  usersAffected int
+  firstSeen timestamp
+  lastSeen timestamp
+  lastStack text
+  resolvedById uuid fk null
+  resolvedAt timestamp null
+}
+
+sys_error_event [icon: zap-off, color: gray] {
+  id uuid pk
+  groupId uuid fk
+  appUserId uuid null
+  adminUserId uuid fk null
+  device varchar(100) null
+  os varchar(50) null
+  appVersion varchar(20) null
+  ipAddress varchar(45) null
+  requestId varchar(64) null
+  createdAt timestamp
+}
+
+sys_import_job [icon: upload, color: gray] {
+  id uuid pk
+  kind sys_import_kind
+  fileName varchar(255)
+  fileUrl varchar(500)
+  fileSize int
+  rowsTotal int
+  rowsDone int
+  rowsFailed int
+  isDryRun boolean
+  status sys_import_status
+  error varchar(500) null
+  startedById uuid fk
+  startedAt timestamp
+  finishedAt timestamp null
+}
+
+sys_email_log [icon: send, color: gray] {
+  id uuid pk
+  templateId uuid fk null
+  toEmail varchar(255)
+  subject varchar(200)
+  status sys_email_status
+  providerMessageId varchar(150) null
+  error varchar(500) null
+  createdAt timestamp
+}
+
+// =============================================================== relationships
+
+// admin_
+admin_user.roleId > admin_role.id
+admin_user.invitedById > admin_user.id
+admin_role_permission.roleId > admin_role.id
+admin_role_permission.permissionId > admin_permission.id
+admin_login_history.adminUserId > admin_user.id
+admin_refresh_token.adminUserId > admin_user.id
+admin_refresh_token.sessionJti > admin_login_history.tokenId
+admin_login_attempt.adminUserId > admin_user.id
+admin_block_list.adminUserId > admin_user.id
+admin_block_list.blockedById > admin_user.id
+admin_block_list.unblockedById > admin_user.id
+admin_audit_log.actorId > admin_user.id
+
+// market_
+market_category.groupId > market_category_group.id
+market_category.updatedById > admin_user.id
+
+// finance_
+finance_payment_method.updatedById > admin_user.id
+finance_payout_setting.updatedById > admin_user.id
+finance_tax_setting.updatedById > admin_user.id
+
+// content_
+content_blog_post.categoryId > content_blog_category.id
+content_blog_post.authorId > admin_user.id
+content_blog_post.updatedById > admin_user.id
+content_cms_page.updatedById > admin_user.id
+content_cms_page_version.pageId > content_cms_page.id
+content_cms_page_version.createdById > admin_user.id
+content_faq.groupId > content_faq_group.id
+content_faq.updatedById > admin_user.id
+content_seo_setting.updatedById > admin_user.id
+content_seo_page.updatedById > admin_user.id
+content_email_template.updatedById > admin_user.id
+content_release.createdById > admin_user.id
+content_release_change.releaseId > content_release.id
+
+// support_
+support_ticket.categoryId > support_ticket_category.id
+support_ticket.assigneeId > admin_user.id
+support_ticket_message.ticketId > support_ticket.id
+support_ticket_message.authorAdminId > admin_user.id
+support_ticket_attachment.messageId > support_ticket_message.id
+support_canned_reply.createdById > admin_user.id
+support_help_article.categoryId > support_help_category.id
+support_help_article.updatedById > admin_user.id
+support_contact_reply.contactMessageId - support_contact_message.id
+support_contact_reply.sentById > admin_user.id
+support_push_notification.deepLinkScreenId > support_deep_link_screen.id
+support_push_notification.createdById > admin_user.id
+
+// sys_
+sys_app_platform_setting.updatedById > admin_user.id
+sys_app_release.platform > sys_app_platform_setting.platform
+sys_app_release.releasedById > admin_user.id
+sys_integration.updatedById > admin_user.id
+sys_service_day.serviceId > sys_service.id
+sys_incident.serviceId > sys_service.id
+sys_incident.createdById > admin_user.id
+sys_error_group.resolvedById > admin_user.id
+sys_error_event.groupId > sys_error_group.id
+sys_error_event.adminUserId > admin_user.id
+sys_import_job.startedById > admin_user.id
+sys_email_log.templateId > content_email_template.id
+

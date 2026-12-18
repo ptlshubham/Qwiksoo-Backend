@@ -5,7 +5,7 @@ import { logger } from "../utils/logger";
  * CSRF defence: refuses a state-changing request whose browser Origin we do not serve.
  *
  * Most routes authenticate with an `Authorization: Bearer` header, which a cross-site form
- * cannot set. POST /auth/refresh-token authenticates on the httpOnly cookie alone, and
+ * cannot set. POST /superAdmin/auth/refresh-token authenticates on the httpOnly cookie alone, and
  * SameSite=Lax is its only other protection. CORS is not a CSRF control - it stops a
  * cross-origin script reading the response, not the request being made.
  *

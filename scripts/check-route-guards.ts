@@ -10,12 +10,12 @@ import { lineOf, listFiles, relative, ROOT, stripComments } from "./lib/source-f
  * the most common bug class in ZarklyX. This makes it a build failure instead.
  *
  * Rules, for every src/routes/api-webapp/**\/*-api.ts:
- *   - routes under superAdmin/ need platformAuthMiddleware; every other route needs
- *     authMiddleware;
+ *   - routes under superAdmin/ need platformAuthMiddleware; there is no other guard yet, so
+ *     every other route must be in PUBLIC_ROUTES;
  *   - the guard is either in the route's own middleware list, or in a `router.use(guard)` that
  *     comes BEFORE the route in the file (Express runs them in order - a route defined above
  *     router.use is not covered);
- *   - authMiddleware may not appear under superAdmin/, nor platformAuthMiddleware outside it;
+ *   - platformAuthMiddleware may not appear outside superAdmin/;
  *   - routes are written as router.<method>("path", ...) - the form this check can read;
  *   - routes are defined in -api.ts files only, never in a .routing.ts aggregator.
  *
@@ -34,22 +34,52 @@ interface PublicRoute {
 
 const PUBLIC_ROUTES: PublicRoute[] = [
   {
-    file: "src/routes/api-webapp/auth/session/session-api.ts",
-    method: "POST",
-    path: "/login",
-    reason: "Issues the token. Login lockout, IP rate limit and captcha.",
-  },
-  {
-    file: "src/routes/api-webapp/auth/session/session-api.ts",
-    method: "POST",
-    path: "/refresh-token",
-    reason: "Authenticates on the httpOnly refresh cookie. CSRF-guarded by validateRequestOrigin.",
-  },
-  {
     file: "src/routes/api-webapp/superAdmin/auth/platform-auth-api.ts",
     method: "POST",
     path: "/login",
     reason: "Platform sign-in. Login lockout, IP rate limit and captcha.",
+  },
+  {
+    file: "src/routes/api-webapp/superAdmin/auth/platform-auth-api.ts",
+    method: "POST",
+    path: "/login/two-factor",
+    reason: "Finishes a sign-in with the authenticator code. Needs the challenge token from a correct password; attempt counter with blocks, OTP and IP rate limits.",
+  },
+  {
+    file: "src/routes/api-webapp/superAdmin/auth/platform-auth-api.ts",
+    method: "POST",
+    path: "/refresh-token",
+    reason: "Admin refresh on the httpOnly cookie. CSRF-guarded by validateRequestOrigin.",
+  },
+  {
+    file: "src/routes/api-webapp/superAdmin/auth/platform-auth-api.ts",
+    method: "POST",
+    path: "/forgot-password",
+    reason: "Emails a reset code. Same answer for every email; IP rate limit and captcha.",
+  },
+  {
+    file: "src/routes/api-webapp/superAdmin/auth/platform-auth-api.ts",
+    method: "POST",
+    path: "/verify-reset-code",
+    reason: "Checks the emailed code. Attempt counter with blocks, OTP rate limit.",
+  },
+  {
+    file: "src/routes/api-webapp/superAdmin/auth/platform-auth-api.ts",
+    method: "POST",
+    path: "/reset-password",
+    reason: "Needs the one-use token from a verified code. IP rate limit.",
+  },
+  {
+    file: "src/routes/api-webapp/superAdmin/auth/platform-auth-api.ts",
+    method: "POST",
+    path: "/accept-invite",
+    reason: "Needs the invite token from the email. Attempt counter with blocks, IP rate limit.",
+  },
+  {
+    file: "src/routes/api-webapp/files/files-api.ts",
+    method: "GET",
+    path: "/*key",
+    reason: "File links for <img> tags and the apps, which can't send a token. Random UUID keys; R2 redirects to a signed link. IP rate limit.",
   },
 ];
 
@@ -109,7 +139,7 @@ function main(): void {
         file: rel,
         line: lineOf(source, wrong.index),
         message: isPlatform
-          ? "company authMiddleware used on a platform route - use platformAuthMiddleware"
+          ? "authMiddleware used on a platform route - use platformAuthMiddleware"
           : "platformAuthMiddleware used outside superAdmin/ - platform routes live under /superAdmin",
       });
     }
@@ -136,7 +166,7 @@ function main(): void {
         return;
       }
 
-      problems.push({ file: rel, line: lineOf(source, index), message: `${method} ${routePath} has no ${guard}` });
+      problems.push({ file: rel, line: lineOf(source, index), message: isPlatform ? `${method} ${routePath} has no ${guard}` : `${method} ${routePath} is outside superAdmin/ - add it to PUBLIC_ROUTES with a reason` });
     });
   }
 
