@@ -23,7 +23,7 @@ allowlist. The sign-in limits below are fixed settings in the backend until a po
 
 Until the mobile tables exist, these columns are plain ids with no relation:
 `content_feedback.appUserId`, `support_ticket.appUserId`, `support_ticket.linkedTaskId`,
-`support_ticket_message.authorAppUserId`, `sys_error_event.appUserId`.
+`support_ticket_message.authorAppUserId`.
 
 ## Prefixes
 
@@ -43,9 +43,12 @@ Enums carry the prefix of their table. Single-row settings tables use `id int pk
 | Data | Where it comes from |
 |---|---|
 | OTP codes, invite and reset tokens, 2FA challenge, attempt counters, live blocks | Redis with TTL (below) |
-| Monitoring (CPU, memory, requests, latency, queue depth) | live from the servers and pm2, cached in Redis |
-| Latest endpoint checks on API health | Redis, written by the health-check worker |
-| Migrations page | Prisma's own `_prisma_migrations` table |
+| Monitoring (CPU, memory, disk, pm2, queues, PostgreSQL, Valkey) | read live when a page asks, nothing stored |
+| Monitoring: the Performance charts | Redis hashes `request-metrics:*` (below) |
+| Background jobs | Redis, through BullMQ (`qwiksoo:queue:*`, docs/queue/QUEUE_SERVICE.md). No table |
+| Last database backup | Redis (`backup:last`); the files are in R2 |
+| Latest result of every API health check | memory, with a copy in Redis (`health:state`) |
+| Migrations page | the functions in `superAdmin/migrations/migrations-handler.ts`; the last run of each comes from `admin_audit_log` |
 | Dashboard and analytics | computed from the tables, cached in Redis |
 | Counts such as role member count, category open tasks, template sends in 30 days | computed on read |
 | Integration form fields (labels, kinds, patterns) | backend code; only values and secrets are stored |
@@ -78,14 +81,23 @@ Redis keys (the service adds the `qwiksoo:` prefix; see docs/redis/REDIS_SERVICE
 | `admin-attempts:<attemptType>:<subject>` | counter, via `increment` | lockout window setting |
 | `admin-permissions:<adminUserId>` | permission names | 5 minutes |
 | `file-url:<bucketTag>:<fileKey>` | signed link that `/files/<fileKey>` redirects to (`bucketTag` = hash of account, bucket and access key) | 23 hours; the link lasts 24 |
+| `app-versions:<platform>` | releases the apps' launch check reads | 1 minute; deleted on every change |
 | `integrations:active` | the integration in use per service (`email`, `sms`, ...), with its settings | none; rewritten on every write and at start, reloaded from the database if missing |
 | `email-templates:active` | subject, preheader and body of every active email template, by name | none; rewritten on every write and at start, reloaded from the database if missing |
+| `request-metrics:<5m\|1h\|1d>:<start>` | hash: calls, time and errors of every route in that 5 minutes, hour or day | 2 hours, 26 hours, 8 days |
+| `health:state` | the latest result of every health check, and what is not in the tables yet | 1 day |
+| `rate-limit:<limiter>:<hash>` | requests counted for one email, IP or person (hashed) | the limiter's window |
+| `seed:lock` | `1` - one seeder run at a time | 10 minutes |
+| `health:lock` | `1` - only one API process runs a round of checks | 50 seconds |
 
 Checking any code (password, OTP or 2FA):
 
 Tokens are `<adminUserId>.<random>`: the id finds the key, the random part is checked against
 the stored hash. Live blocks are read from `admin_block_list` (unlifted, not expired), so a Redis
 restart never lifts a block and manual blocks can have no end time.
+
+IP addresses are stored in one form, so a block matches: IPv4 plain (`1.2.3.4`, never `::ffff:1.2.3.4`),
+IPv6 shortened and in lower case. `sessionMeta(req)` does this for IPv4; the block form does it for both.
 
 1. If an active `admin_block_list` row exists for the user, email or IP, refuse with 429
    code. Sign-in never reveals whether an account exists.
@@ -121,11 +133,11 @@ Code: `src/routes/api-webapp/superAdmin/auth/platform-auth-handler.ts`.
    `content_faq_group`, `support_ticket_category`, `support_deep_link_screen`.
 7. **CMS pages keep every version** in `content_cms_page_version`; `content_cms_page.body` is the
    current one.
-8. **Errors are grouped by `fingerprint`** (hash of source, type and location). `sys_error_group`
-   holds the counts and status; `sys_error_event` holds each occurrence, for the 14-day trend.
+8. **Errors are one row per problem**, in `sys_error_log`. `fingerprint` is a hash of the type, code,
+   message and location; the same error again raises `count` and opens a resolved row.
 9. **`prisma db push`, migrations only for data.** Every environment creates and updates its tables
-   with `npm run prisma:push`. A change that would delete data gets a SQL script in `prisma/sql/`
-   first (CLAUDE.md §7).
+   with `npm run prisma:push`. A change that would delete data gets a migration function
+   first, applied from System > Migrations (CLAUDE.md §7).
 10. **Integrations: fixed parts in code, saved values in JSON.** The services, providers, form fields
    and each provider's check are a catalog in `src/services/integrations/integration.service.ts`.
    `sys_integration` holds one row per connection (a provider can have many, e.g. a clone), every value
@@ -140,7 +152,7 @@ Code: `src/routes/api-webapp/superAdmin/auth/platform-auth-handler.ts`.
    per name, only once an admin creates it; no row is "not created". `useLayout` puts the body inside
    the shared header and footer; off, the body is the whole email (custom layout). Saving checks the content against
    the registry (unknown or missing required `{{variables}}`, scripts). Active templates are kept in
-   Redis (`email-templates:active`, no TTL). App code sends with `sendTemplateEmail(name, to, vars)`;
+   Redis (`email-templates:active`, no TTL). App code sends with `queueTemplateEmail(name, to, vars)`;
    a template that isn't active is logged in development and a 503 elsewhere.
 12. `admin_user.twoFactorSecret` is stored encrypted and never returned.
 
@@ -181,12 +193,11 @@ Code: `src/routes/api-webapp/superAdmin/auth/platform-auth-handler.ts`.
 | `sys_release_status` | `LIVE`, `ROLLING_OUT`, `PAUSED`, `DEPRECATED` |
 | `sys_integration_status` | `CONNECTED`, `NOT_CONNECTED`, `ERROR` |
 | `sys_integration_mode` | `TEST`, `LIVE` |
-| `sys_service_state` | `OPERATIONAL`, `DEGRADED`, `DOWN` |
 | `sys_incident_impact` | `MINOR`, `MAJOR` |
-| `sys_incident_state` | `INVESTIGATING`, `MONITORING`, `RESOLVED` |
-| `sys_error_level` | `FATAL`, `ERROR`, `WARNING` |
-| `sys_error_source` | `API`, `WEB`, `ANDROID`, `IOS` |
-| `sys_error_status` | `UNRESOLVED`, `RESOLVED`, `IGNORED` |
+| `sys_health_status` | `UP`, `DEGRADED`, `DOWN`, `NOT_CONFIGURED` |
+| `sys_error_severity` | `CRITICAL`, `MAJOR`, `MINOR` |
+| `sys_error_source` | `API`, `CRON`, `WORKER`, `STARTUP`, `UNCAUGHT` |
+| `sys_error_status` | `OPEN`, `RESOLVED` |
 | `sys_import_kind` | `USERS`, `CATEGORIES`, `ADDRESSES` |
 | `sys_import_status` | `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED` |
 | `sys_email_status` | `SENT`, `FAILED` |
@@ -212,12 +223,13 @@ Code: `src/routes/api-webapp/superAdmin/auth/platform-auth-handler.ts`.
 | Support: help center | `support_help_category`, `support_help_article`, `content_feedback` |
 | Support: contact messages | `support_contact_message`, `support_contact_reply` |
 | Support: notification center | `support_push_notification`, `support_deep_link_screen` |
-| System: app versions | `sys_app_platform_setting`, `sys_app_release` |
+| System: app versions | `sys_app_release` (the users' mobile app). Minimum version = the newest `LIVE` release with update type `REQUIRED`; store links are in code |
 | System: integrations | `sys_integration`, plus the catalog in code (cached in Redis) |
 | System: API health | `sys_service`, `sys_service_day`, `sys_incident` + Redis |
-| System: error logs | `sys_error_group`, `sys_error_event` |
-| System: migrations and imports | `_prisma_migrations`, `sys_import_job` |
-| System: security | `admin_audit_log`, `admin_login_history`, `admin_login_attempt`, `admin_block_list`. Password policy and IP allowlist: no table yet |
+| System: monitoring | `sys_health_check`, `sys_endpoint_stat` (Server health, kept 25 hours) + Redis (`request-metrics:*`, `socket-servers`); the rest is read live |
+| System: error logs | `sys_error_log` |
+| System: migrations and imports | no table for migrations (functions in code, runs in `admin_audit_log`), `sys_import_job` |
+| System: security | `admin_audit_log` (Audit log), `admin_login_history` (Active sessions), `admin_login_attempt` (Sign-in attempts), `admin_block_list` (Block list). Password policy and IP allowlist: no table yet |
 | Sidebar and page access | `GET /superAdmin/auth/me` -> `data.permissions` |
 
 Waiting for the mobile tables: Dashboard, Analytics, Marketplace offers / orders / pending and

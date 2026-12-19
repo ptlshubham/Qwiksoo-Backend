@@ -1,6 +1,6 @@
 // EDIT TO: register an email (one entry in EMAIL_TEMPLATES) or change the shared layout.
 // The registry says which emails exist and their variables; the content is only in the database,
-// written by an admin. App code sends with sendTemplateEmail(name, to, vars), never sendMail.
+// written by an admin. App code sends with queueTemplateEmail(name, to, vars) (email-queue.service.ts), never sendMail.
 import prisma from "../../config/dbPrisma";
 import { env } from "../../config/env";
 import { ApiError, ValidationError } from "../../utils/api-errors";
@@ -121,17 +121,24 @@ export function renderTemplate(name: EmailTemplateName, content: TemplateContent
   return { subject, preheader, html: content.useLayout ? layout(body, preheader) : customLayout(body, preheader), text: toText(body) };
 }
 
-/** Sends a registered email with its active content. Not created or a draft: logged in development, 503 elsewhere. */
-export async function sendTemplateEmail<N extends EmailTemplateName>(name: N, to: string, vars: TemplateVars<N>): Promise<MailResult> {
+/** The active content. Not created or a draft: logged and null in development, 503 elsewhere. */
+export async function activeTemplate(name: EmailTemplateName): Promise<TemplateContent | null> {
   const active = (await redisService.get<ActiveMap>(CACHE_KEY)) ?? (await refreshEmailTemplates());
   const content = active[name];
   if (!content) {
     if (env.NODE_ENV === "development") {
       logger.warn(`[mail] "${name}" email not sent: the template isn't created or active yet`);
-      return { delivered: false, messageId: null };
+      return null;
     }
     throw new ApiError(503, `The ${EMAIL_TEMPLATES[name].label.toLowerCase()} email isn't set up yet. Please try again later.`, "EMAIL_TEMPLATE_MISSING");
   }
+  return content;
+}
+
+/** Sends now and waits for the mail server. The worker calls it; app code uses queueTemplateEmail. */
+export async function sendTemplateEmail<N extends EmailTemplateName>(name: N, to: string, vars: TemplateVars<N>): Promise<MailResult> {
+  const content = await activeTemplate(name);
+  if (!content) return { delivered: false, messageId: null };
   const email = renderTemplate(name, content, vars);
   return sendMail({ to, subject: email.subject, html: email.html, text: email.text });
 }

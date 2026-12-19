@@ -2,6 +2,9 @@ import type { ErrorRequestHandler } from "express";
 import { Prisma } from "@prisma/client";
 import { ApiError, ValidationError } from "../utils/api-errors";
 import { logger } from "../utils/logger";
+import { runWithRequest } from "../utils/request-context";
+
+const CLIENT_LEFT = ["ECONNABORTED", "ECONNRESET", "EPIPE"];
 
 /**
  * The one place an error becomes a response. Express 5 forwards anything a handler throws or
@@ -11,15 +14,21 @@ import { logger } from "../utils/logger";
  *   Prisma P2025 (record not found) -> 404
  *   Prisma P2002 (unique violation) -> 409, generic message (the constraint name is internal)
  *   body-parser errors              -> 400 / 413, generic message
- *   anything else                   -> 500 "Internal Server Error", details logged only
+ *   anything else                   -> 500 "Internal Server Error", details logged and saved to System > Error logs
  */
 export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
+  const requestId = req.requestId;
+  // File uploads lose the current request, so it is set again here.
+  const logUnexpected = () =>
+    runWithRequest(req, () => logger.error("Unhandled error", { requestId, method: req.method, path: req.path, error: err }));
+
   if (res.headersSent) {
+    // The person closed the page during a download: not a server error.
+    if (!CLIENT_LEFT.includes((err as { code?: string })?.code ?? "")) logUnexpected();
     next(err);
     return;
   }
 
-  const requestId = req.requestId;
   const send = (status: number, code: string, message: string, field?: string) => {
     res.status(status).json({ success: false, code, message, field, requestId });
   };
@@ -49,6 +58,6 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
     return;
   }
 
-  logger.error("Unhandled error", { requestId, method: req.method, path: req.path, error: err });
+  logUnexpected();
   send(500, "INTERNAL_SERVER_ERROR", "Internal Server Error");
 };

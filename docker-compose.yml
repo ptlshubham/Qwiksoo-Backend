@@ -1,0 +1,87 @@
+# Live server with containers: docs/setup/SERVER_DOCKER.md. Reads .env in this folder.
+# Every port is on 127.0.0.1 on purpose: Docker's published ports ignore the ufw firewall.
+name: qwiksoo
+
+x-app: &app
+  image: qwiksoo-backend
+  build: .
+  restart: unless-stopped
+  init: true
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://qwiksoo:${DB_PASSWORD:?set DB_PASSWORD in .env}@postgres:5432/qwiksoo
+    REDIS_HOST: valkey
+    UPLOAD_DIR: /data/uploads
+    BACKUP_DIR: /data/backups
+    API_INTERNAL_URL: http://api:4000
+  volumes:
+    - uploads:/data/uploads
+    - backups:/data/backups
+  depends_on:
+    postgres: { condition: service_healthy }
+    valkey: { condition: service_healthy }
+  stop_grace_period: 15s
+  logging: &logging
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  api:
+    <<: *app
+    # More containers: ports "127.0.0.1:4010-4011:4000", deploy.replicas and an nginx upstream, like the sockets.
+    ports: ["127.0.0.1:4000:4000"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      start_period: 20s
+
+  socket:
+    <<: *app
+    command: ["node", "--enable-source-maps", "dist/socket-server.js"]
+    deploy: { replicas: 2 }
+    # One port for each container
+    ports: ["127.0.0.1:4001-4002:4001"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4001/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      start_period: 20s
+
+  # Emails, clean-ups, backups
+  worker:
+    <<: *app
+    command: ["node", "--enable-source-maps", "dist/worker.js"]
+
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: qwiksoo
+      POSTGRES_DB: qwiksoo
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qwiksoo -d qwiksoo"]
+      interval: 10s
+      retries: 10
+    logging: *logging
+
+  valkey:
+    image: valkey/valkey:9
+    restart: unless-stopped
+    command: ["valkey-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    volumes:
+      - valkey:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      retries: 10
+    logging: *logging
+
+volumes:
+  postgres:
+  valkey:
+  uploads:
+  backups:

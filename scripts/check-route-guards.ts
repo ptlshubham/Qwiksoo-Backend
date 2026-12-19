@@ -7,9 +7,9 @@ import { lineOf, listFiles, relative, ROOT, stripComments } from "./lib/source-f
  *
  * Fails when a route ships without its authentication guard. There is no global auth
  * middleware in this app, so a route added to a file with no guard is an anonymous endpoint -
- * the most common bug class in ZarklyX. This makes it a build failure instead.
+ * the most common bug class in qwiksoo. This makes it a build failure instead.
  *
- * Rules, for every src/routes/api-webapp/**\/*-api.ts:
+ * Rules, for every -api.ts under src/routes/ (api-webapp and api-app):
  *   - routes under superAdmin/ need platformAuthMiddleware; there is no other guard yet, so
  *     every other route must be in PUBLIC_ROUTES;
  *   - the guard is either in the route's own middleware list, or in a `router.use(guard)` that
@@ -23,7 +23,7 @@ import { lineOf, listFiles, relative, ROOT, stripComments } from "./lib/source-f
  * A stale entry (route gone) also fails, so the list stays honest.
  */
 
-const ROUTES_DIR = path.join(ROOT, "src", "routes", "api-webapp");
+const ROUTES_DIR = path.join(ROOT, "src", "routes");
 
 interface PublicRoute {
   file: string;
@@ -80,6 +80,12 @@ const PUBLIC_ROUTES: PublicRoute[] = [
     method: "GET",
     path: "/*key",
     reason: "File links for <img> tags and the apps, which can't send a token. Random UUID keys; R2 redirects to a signed link. IP rate limit.",
+  },
+  {
+    file: "src/routes/api-app/version-check/version-check-api.ts",
+    method: "GET",
+    path: "/",
+    reason: "The apps' launch check, before sign-in. Reads only what the store already shows; IP rate limit.",
   },
 ];
 

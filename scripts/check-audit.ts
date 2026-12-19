@@ -8,7 +8,7 @@ import { execSync } from "child_process";
  * the list cannot quietly outlive its reason.
  *
  * Why not plain `npm audit --audit-level=high`: it cannot exclude one advisory, so a single
- * unfixable finding would force the whole gate to non-blocking - which is how ZarklyX ended up
+ * unfixable finding would force the whole gate to non-blocking - which is how qwiksoo ended up
  * with an audit step that never fails.
  */
 

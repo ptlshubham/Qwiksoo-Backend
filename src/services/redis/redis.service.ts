@@ -90,14 +90,33 @@ export async function exists(key: string): Promise<boolean> {
 
 // Counter that starts its TTL on the first hit (attempt limits, quotas). Returns null when Redis is down.
 export async function increment(key: string, ttlSeconds: number): Promise<number | null> {
+  return (await incrementWindow(key, ttlSeconds))?.count ?? null;
+}
+
+// The same, with the milliseconds left until the counter starts again.
+export async function incrementWindow(key: string, ttlSeconds: number): Promise<{ count: number; msLeft: number } | null> {
   if (!isRedisReady()) return null;
   try {
     const k = fullKey(key);
-    const [[, count]] = (await redis.multi().incr(k).expire(k, ttlSeconds, "NX").exec()) as [[Error | null, number]];
-    return count;
+    const [[, count], , [, msLeft]] = (await redis.multi().incr(k).expire(k, ttlSeconds, "NX").pttl(k).exec()) as [Error | null, number][];
+    return { count, msLeft };
   } catch (error) {
-    failed("increment", key, error);
+    failed("incrementWindow", key, error);
     return null;
+  }
+}
+
+// Takes one off a counter and deletes it at 0. In one step, so a count added at the same moment is never lost.
+const DECREMENT = "if redis.call('EXISTS', KEYS[1]) == 1 and redis.call('DECR', KEYS[1]) <= 0 then redis.call('DEL', KEYS[1]) end";
+
+export async function decrement(key: string): Promise<boolean> {
+  if (!isRedisReady()) return false;
+  try {
+    await redis.eval(DECREMENT, 1, fullKey(key));
+    return true;
+  } catch (error) {
+    failed("decrement", key, error);
+    return false;
   }
 }
 
@@ -126,4 +145,81 @@ export async function deleteByPrefix(prefix: string): Promise<number> {
     failed("deleteByPrefix", prefix, error);
   }
   return deleted;
+}
+
+// Adds whole numbers to the same fields of every hash, all in one step, and restarts each TTL.
+export async function incrementFields(hashes: { key: string; ttlSeconds: number }[], fields: Record<string, number>): Promise<boolean> {
+  if (!isRedisReady()) return false;
+  try {
+    const batch = redis.multi();
+    for (const { key, ttlSeconds } of hashes) {
+      for (const [field, amount] of Object.entries(fields)) batch.hincrby(fullKey(key), field, amount);
+      batch.expire(fullKey(key), ttlSeconds);
+    }
+    await batch.exec();
+    return true;
+  } catch (error) {
+    failed("incrementFields", hashes[0]?.key ?? "", error);
+    return false;
+  }
+}
+
+// Every field of each hash, in the order of keys. A missing hash, or Redis down, is {}.
+export async function getFields(keys: string[]): Promise<Record<string, string>[]> {
+  if (!isRedisReady()) return keys.map(() => ({}));
+  try {
+    const batch = redis.pipeline();
+    for (const key of keys) batch.hgetall(fullKey(key));
+    return ((await batch.exec()) ?? []).map(([, fields]) => (fields ?? {}) as Record<string, string>);
+  } catch (error) {
+    failed("getFields", keys[0] ?? "", error);
+    return keys.map(() => ({}));
+  }
+}
+
+// One field of a hash, as JSON. Restarts the TTL of the whole hash. Read it back with getFields.
+export async function setField<T>(key: string, field: string, value: T, ttlSeconds: number): Promise<boolean> {
+  if (!isRedisReady()) return false;
+  try {
+    await redis.multi().hset(fullKey(key), field, JSON.stringify(value)).expire(fullKey(key), ttlSeconds).exec();
+    return true;
+  } catch (error) {
+    failed("setField", key, error);
+    return false;
+  }
+}
+
+export async function removeFields(key: string, fields: string[]): Promise<boolean> {
+  if (!isRedisReady()) return false;
+  try {
+    await redis.hdel(fullKey(key), ...fields);
+    return true;
+  } catch (error) {
+    failed("removeFields", key, error);
+    return false;
+  }
+}
+
+// ---------- The server itself ----------
+
+export async function ping(): Promise<boolean> {
+  if (!isRedisReady()) return false;
+  try {
+    return (await redis.ping()) === "PONG";
+  } catch {
+    return false;
+  }
+}
+
+// What INFO reports (used_memory_human, connected_clients, ...) and the number of keys. null when Redis is down.
+export async function serverInfo(): Promise<{ info: Record<string, string>; keys: number } | null> {
+  if (!isRedisReady()) return null;
+  try {
+    const [text, keys] = await Promise.all([redis.info(), redis.dbsize()]);
+    const rows = text.split("\r\n").filter((line) => line.includes(":"));
+    return { info: Object.fromEntries(rows.map((line) => [line.slice(0, line.indexOf(":")), line.slice(line.indexOf(":") + 1)])), keys };
+  } catch (error) {
+    failed("serverInfo", "", error);
+    return null;
+  }
 }

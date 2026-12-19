@@ -66,17 +66,30 @@ src/routes/api-webapp/<domain>/<domain>.routing.ts              domain aggregato
 src/routes/api-webapp/<domain>/<feature>/<feature>-api.ts       routes: guard, validate, call the handler, respond
 src/routes/api-webapp/<domain>/<feature>/<feature>-handler.ts   business logic + Prisma
 src/routes/api-webapp/superAdmin/                               platform staff routes only (layout below)
+src/routes/api-app/app.routing.ts                               mounts every feature of the users' mobile app under /app
+src/routes/api-app/<feature>/<feature>-api.ts + -handler.ts     the app's APIs, same rules as api-webapp. Never put app routes in api-webapp
 src/middleware/                                                 guards
 src/services/                                                   shared services (auth, platform-auth, redis, ...)
 src/services/integrations/integration.service.ts                provider catalog + checks; getActiveIntegration(service) from Redis
 src/services/mail/mail.service.ts                               sendMail(): the only mail sender, through the email integration in use
-src/services/mail/email-template.service.ts                     email registry (names + variables); app emails use sendTemplateEmail(name, to, vars)
+src/services/mail/email-template.service.ts                     email registry (names + variables); content and rendering
+src/services/mail/email-queue.service.ts                        queueTemplateEmail(name, to, vars): how app code sends an email. The worker sends it
 src/services/sms/sms.service.ts                                 sendOtpSms(): the only SMS sender, through the SMS integration in use
 src/services/storage/storage.service.ts                         uploadFile / fileUrl / deleteFile: local disk or private R2 (FILE_STORAGE); store the key
 src/services/storage/avatar.service.ts                          setAvatar / removeAvatar: a staff photo (2 MB), old file dropped
 src/services/auth/two-factor.service.ts                         TOTP: new secret + QR, encrypt/decrypt the secret, checkTotp (each code once)
 src/middleware/upload.middleware.ts                             singleFile(field, maxBytes): multer in memory, errors become 400s
+src/services/error-log/error-store.service.ts                   saves every logger.error() and crash to sys_error_log (System > Error logs)
+src/services/health/health-check.service.ts                     API health: what is checked, days and incidents. Add a service in HEALTH_SERVICES
+src/services/health/server-health.service.ts                    Monitoring > Server health: every check; runAllChecks() runs both pages' checks
+src/services/monitoring/                                        live server, pm2, PostgreSQL and Valkey numbers; requests counted per route
+src/socket-server.ts                                            the socket server as its own process (npm run start:socket)
+src/services/socket/                                            live updates: notifyChanged(topic), recheckStaffSockets(). Read docs/socket/SOCKET_SERVICE.md first
+src/worker.ts                                                   the background jobs as their own process (npm run start:worker)
+src/services/queue/                                             addJob(); worker.service.ts holds what each queue does. Read docs/queue/QUEUE_SERVICE.md first
+src/services/backup/backup.service.ts                           nightly encrypted database backup to R2 (npm run db:backup)
 src/services/platform-auth/admin-auth.service.ts                admin helpers used by more than one superAdmin area
+src/cron/<job>.cron.ts                                          only timers that must run without Redis (health checks). Other timed jobs: the maintenance queue
 src/validations/<domain>/                                       zod schemas + inferred types
 src/db/seed-data/admin-permissions.json                         every admin portal permission, grouped by module
 src/db/seed-data/integrations/<NODE_ENV>.json                   integrations db:seed creates, credentials included (git-ignored)
@@ -108,6 +121,8 @@ docs/db/qwiksoo.eraserdiagram                                   the ER diagram (
 - Responses go through `successResponse` (`src/utils/responseHandler.ts`).
 - Express 5 forwards thrown and rejected errors to `errorHandler` - **no try/catch in routes, no
   asyncHandler**. Throw the typed errors in `src/utils/api-errors.ts`.
+- `logger.error(message, { error })` is for real problems: each one shows in System > Error logs. Something
+  expected or harmless is `logger.warn`. Pass the Error itself, not its message.
 - Import Prisma only from `src/config/dbPrisma`. Never `new PrismaClient()`.
 - Queries on a table with `isDeleted` filter `isDeleted: false`. Multi-row writes go in
   `$transaction`.
@@ -127,10 +142,13 @@ A change that skips a row below is not finished.
 |---|---|
 | a route | the chain from SECURITY_RULES.md §1; a public one goes in `PUBLIC_ROUTES` in `scripts/check-route-guards.ts` with a reason |
 | a permission | [docs/permissions/ADDING_A_PERMISSION.md](docs/permissions/ADDING_A_PERMISSION.md) - add it under its module in `src/db/seed-data/admin-permissions.json` and to the portal's `permissions.config.ts`, seed it in every environment before the code that checks it ships |
-| a table | `@db.Uuid` ids, then `npm run prisma:push`; a migration only when push would lose data (§7) |
+| a table | `@db.Uuid` ids, then `npm run prisma:push`; a migration function only when push would lose data (§7) |
 | a table, column, type, nullability, enum or relation | update [docs/db/qwiksoo.eraserdiagram](docs/db/qwiksoo.eraserdiagram) to match `schema.prisma` - entity, fields and relationship lines - and the enum, scope or page tables in [docs/db/README.md](docs/db/README.md). Use the module prefix (`admin_`, `market_`, `finance_`, `content_`, `support_`, `sys_`) for new tables and enums |
 | a domain | `<domain>.routing.ts` and one line in `src/routes/index.ts` |
-| an env var | `src/config/env.ts` (validated, with a default only if one is safe), `.env.example`, and a PR callout |
+| an env var | `src/config/env.ts` (validated, with a default only if one is safe), `.env.example`, `deploy/production.env.example`, and a PR callout |
+| data a live portal page shows | `notifyChanged(topic)` after the save is committed ([docs/socket/SOCKET_SERVICE.md](docs/socket/SOCKET_SERVICE.md)) |
+| anything that ends a staff session | `recheckStaffSockets()` after the commit, so open sockets close too |
+| slow work, or anything that calls another service and nobody waits for | a job in a queue ([docs/queue/QUEUE_SERVICE.md](docs/queue/QUEUE_SERVICE.md)), safe to run twice |
 | a Redis function | add it to `redis.service.ts` (universal, key and TTL as parameters) and to the table in [docs/redis/REDIS_SERVICE.md](docs/redis/REDIS_SERVICE.md) |
 | a dependency | `npm run check:audit` - accept an advisory only with a reason in `scripts/check-audit.ts` |
 | a cookie-authenticated or browser-called public POST | it is covered by `validateRequestOrigin`. A webhook that cannot send our Origin goes in `EXEMPT_PREFIXES` with how it is authenticated instead |
@@ -183,9 +201,10 @@ integrations, email templates and, in development, sample roles, staff and activ
 - **Schema changes use `npm run prisma:push`, not migrations.** Write a migration only when push
   would delete data: it warns about data loss (a dropped or renamed column or table, a narrower type,
   a new required column on a table with rows). Never answer that warning with `--accept-data-loss`.
-  Instead add `prisma/sql/<YYYYMMDDHHmm>_<what>.sql` that keeps the data (for example
-  `ALTER TABLE ... RENAME COLUMN`, or copy then drop), run it in every environment, then `prisma:push`.
-  Note the script in the PR's deploy steps.
+  Instead add an entry to `MIGRATIONS` in `superAdmin/migrations/migrations-handler.ts` that keeps the
+  data (for example `ALTER TABLE ... RENAME COLUMN`, or copy then drop). `check` lists what is still
+  needed and `run` does it. Apply it from System > Migrations in every environment, then `prisma:push`.
+  Note it in the PR's deploy steps.
 - Seed logic lives in `src/db/seed.ts` only. The API route calls `runSeed()`; never copy a seed step into a handler.
 
 ## 8. Related
@@ -194,5 +213,8 @@ integrations, email templates and, in development, sample roles, staff and activ
 |---|---|
 | [docs/security/SECURITY_RULES.md](docs/security/SECURITY_RULES.md) | the security standard - start here for any route work |
 | [docs/permissions/ADDING_A_PERMISSION.md](docs/permissions/ADDING_A_PERMISSION.md) | where permission names come from and how one reaches each environment |
+| [docs/socket/SOCKET_SERVICE.md](docs/socket/SOCKET_SERVICE.md) | live updates: how sockets work, making a page live, running them in production |
+| [docs/queue/QUEUE_SERVICE.md](docs/queue/QUEUE_SERVICE.md) | background jobs: the queues, adding a job, the worker, database backups |
 | [docs/db/README.md](docs/db/README.md) | the ER diagram: prefixes, enums, what lives in Redis, which page reads which table |
+| [docs/setup/](docs/setup/) | setup from nothing: `LOCAL.md`, `SERVER_PM2.md` (in use now), `SERVER_DOCKER.md` |
 | [README.md](README.md) | setup and scripts |

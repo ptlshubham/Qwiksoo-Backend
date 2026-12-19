@@ -254,12 +254,20 @@
         "description": "See monitoring"
       },
       {
+        "name": "system.monitoring.create_update",
+        "description": "Restart workers and manage queues and jobs"
+      },
+      {
         "name": "system.error_logs.view",
         "description": "See error logs"
       },
       {
         "name": "system.error_logs.create_update",
-        "description": "Create and edit error logs"
+        "description": "Mark errors as resolved"
+      },
+      {
+        "name": "system.error_logs.delete",
+        "description": "Delete error logs"
       },
       {
         "name": "system.app_versions.view",

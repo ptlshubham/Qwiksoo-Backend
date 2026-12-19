@@ -5,6 +5,7 @@ import path from "path";
 import prisma from "../config/dbPrisma";
 import { connectRedis, disconnectRedis } from "../config/redis";
 import { hashPassword } from "../services/auth/password.service";
+import { HEALTH_SERVICES } from "../services/health/health-check.service";
 import { INTEGRATION_PROVIDERS, isSecretKind, refreshIntegrations, type StoredSettings } from "../services/integrations/integration.service";
 import { EMAIL_TEMPLATES, refreshEmailTemplates, renderTemplate, type EmailTemplateName } from "../services/mail/email-template.service";
 import { logger } from "../utils/logger";
@@ -408,8 +409,18 @@ export async function seedSuperAdmin(): Promise<SuperAdminAccount | null> {
   return seedPlatformAdmin();
 }
 
+/** The services on System > API health. Their names and order come from the code on every run. */
+async function seedHealthServices(): Promise<void> {
+  for (const [sortOrder, { key, name, target, icon }] of HEALTH_SERVICES.entries()) {
+    const data = { name, target, icon, sortOrder };
+    await prisma.sys_service.upsert({ where: { key }, create: { key, ...data }, update: data });
+  }
+  logger.info(`[seed] ${HEALTH_SERVICES.length} health service(s) upserted`);
+}
+
 export async function runSeed(adminOnly = false): Promise<void> {
   await seedSuperAdmin();
+  await seedHealthServices();
   await refreshRedisCopies(await seedIntegrations(), await seedEmailTemplates());
   if (adminOnly) return;
 

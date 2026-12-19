@@ -502,25 +502,16 @@ support_deep_link_screen [icon: external-link, color: red] {
 
 // =============================================================== sys_ : apps, integrations, operations (gray)
 
-sys_app_platform_setting [icon: smartphone, color: gray] {
-  platform sys_app_platform pk
-  minimumVersion varchar(20)
-  forceUpdate boolean
-  storeUrl varchar(500)
-  updatedById uuid fk null
-  updatedAt timestamp
-}
-
-sys_app_release [icon: package, color: gray] {
+sys_app_release [icon: smartphone, color: gray] {
   id uuid pk
-  platform sys_app_platform fk
+  platform sys_app_platform
   version varchar(20)
   build int
   updateType sys_update_type
   status sys_release_status
   rolloutPercent int
   notes text
-  releasedById uuid fk
+  releasedByName varchar(150)
   releasedAt timestamp
   updatedAt timestamp
 }
@@ -544,6 +535,7 @@ sys_integration [icon: zap, color: gray] {
 
 sys_service [icon: server, color: gray] {
   id uuid pk
+  key varchar(30) unique
   name varchar(100)
   target varchar(255)
   icon varchar(50)
@@ -554,9 +546,9 @@ sys_service [icon: server, color: gray] {
 sys_service_day [icon: bar-chart-2, color: gray] {
   serviceId uuid pk fk
   day date pk
-  state sys_service_state
-  p95Ms int
-  uptimePercent decimal(5,2)
+  checks int
+  failedChecks int
+  slowChecks int
 }
 
 sys_incident [icon: alert-triangle, color: gray] {
@@ -564,43 +556,48 @@ sys_incident [icon: alert-triangle, color: gray] {
   serviceId uuid fk
   title varchar(200)
   impact sys_incident_impact
-  state sys_incident_state
   summary text
   startedAt timestamp
   resolvedAt timestamp null
-  createdById uuid fk null
-  updatedAt timestamp
 }
 
-sys_error_group [icon: alert-octagon, color: gray] {
+sys_health_check [icon: activity, color: gray] {
+  id uuid pk
+  serviceKey varchar(80)
+  status sys_health_status
+  latencyMs int null
+  message varchar(200) null
+  checkedAt timestamp
+}
+
+sys_endpoint_stat [icon: bar-chart-2, color: gray] {
+  bucketStart timestamp pk
+  method varchar(10) pk
+  route varchar(300) pk
+  calls int
+  count4xx int
+  count5xx int
+  totalMs bigint
+  maxMs int
+  lastErrorAt timestamp null
+}
+
+sys_error_log [icon: alert-octagon, color: gray] {
   id uuid pk
   fingerprint char(64) unique
-  level sys_error_level
+  severity sys_error_severity
   source sys_error_source
-  type varchar(150)
-  message varchar(1000)
-  location varchar(255)
+  errorType varchar(150)
+  message text
+  location varchar(255) null
+  stack text null
+  context json null
+  count int
   status sys_error_status
-  occurrences int
-  usersAffected int
-  firstSeen timestamp
-  lastSeen timestamp
-  lastStack text
-  resolvedById uuid fk null
+  firstSeenAt timestamp
+  lastSeenAt timestamp
   resolvedAt timestamp null
-}
-
-sys_error_event [icon: zap-off, color: gray] {
-  id uuid pk
-  groupId uuid fk
-  appUserId uuid null
-  adminUserId uuid fk null
-  device varchar(100) null
-  os varchar(50) null
-  appVersion varchar(20) null
-  ipAddress varchar(45) null
-  requestId varchar(64) null
-  createdAt timestamp
+  resolvedByName varchar(150) null
 }
 
 sys_import_job [icon: upload, color: gray] {
@@ -686,16 +683,9 @@ support_push_notification.deepLinkScreenId > support_deep_link_screen.id
 support_push_notification.createdById > admin_user.id
 
 // sys_
-sys_app_platform_setting.updatedById > admin_user.id
-sys_app_release.platform > sys_app_platform_setting.platform
-sys_app_release.releasedById > admin_user.id
 sys_integration.updatedById > admin_user.id
 sys_service_day.serviceId > sys_service.id
 sys_incident.serviceId > sys_service.id
-sys_incident.createdById > admin_user.id
-sys_error_group.resolvedById > admin_user.id
-sys_error_event.groupId > sys_error_group.id
-sys_error_event.adminUserId > admin_user.id
 sys_import_job.startedById > admin_user.id
 sys_email_log.templateId > content_email_template.id
 

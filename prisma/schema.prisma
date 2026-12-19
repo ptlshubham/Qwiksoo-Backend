@@ -1,5 +1,5 @@
 // Default client output (node_modules/@prisma/client) on purpose: a custom `output` path is
-// what left ZarklyX with 128 permanent `no exported member 'Prisma'` type errors.
+// what left qwiksoo with 128 permanent `no exported member 'Prisma'` type errors.
 generator client {
   provider = "prisma-client-js"
 }
@@ -309,6 +309,193 @@ model sys_integration {
   updatedBy admin_user? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
 
   @@index([service, isActive])
+}
+
+// ---------------------------------------------------------------------------------------
+// System: versions of the users' mobile app (admins use the website). The app asks
+// GET /app/version-check at launch (services/app-version/app-version.service.ts).
+// ---------------------------------------------------------------------------------------
+
+enum sys_app_platform {
+  ANDROID
+  IOS
+}
+
+enum sys_update_type {
+  OPTIONAL
+  RECOMMENDED
+  REQUIRED
+}
+
+enum sys_release_status {
+  LIVE
+  ROLLING_OUT
+  PAUSED
+  DEPRECATED
+}
+
+/// Each new release has a higher version and a higher build than the one before it.
+/// The minimum version is the newest LIVE release with updateType REQUIRED.
+model sys_app_release {
+  id             String             @id @default(uuid()) @db.Uuid
+  platform       sys_app_platform
+  version        String             @db.VarChar(20)
+  build          Int
+  updateType     sys_update_type
+  status         sys_release_status
+  /// Share of installs offered it. LIVE is always 100.
+  rolloutPercent Int
+  notes          String             @db.Text
+  /// Copied in as text, like the audit log: no link to admin_user.
+  releasedByName String             @db.VarChar(150)
+  releasedAt     DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@unique([platform, version])
+  @@unique([platform, build])
+  @@index([releasedAt])
+}
+
+// ---------------------------------------------------------------------------------------
+// System: unexpected errors of this API, written by services/error-log/error-store.service.ts.
+// ---------------------------------------------------------------------------------------
+
+/// Worst first: the portal sorts on this order.
+enum sys_error_severity {
+  CRITICAL
+  MAJOR
+  MINOR
+}
+
+enum sys_error_source {
+  API
+  CRON
+  WORKER
+  STARTUP
+  UNCAUGHT
+}
+
+enum sys_error_status {
+  OPEN
+  RESOLVED
+}
+
+/// One row per problem: the same error again raises `count`, and opens a resolved one.
+model sys_error_log {
+  id             String             @id @default(uuid()) @db.Uuid
+  /// SHA-256 of the type, code, message without ids and numbers, and location.
+  fingerprint    String             @unique @db.Char(64)
+  severity       sys_error_severity
+  source         sys_error_source
+  errorType      String             @db.VarChar(150)
+  /// Passwords, tokens, emails and phone numbers are removed before saving.
+  message        String             @db.Text
+  /// Our own file and line, e.g. "src/services/mail/mail.service.ts:40".
+  location       String?            @db.VarChar(255)
+  stack          String?            @db.Text
+  /// Of the last time: the request, the call to another service, our own stack frames.
+  context        Json?
+  count          Int                @default(1)
+  status         sys_error_status   @default(OPEN)
+  firstSeenAt    DateTime           @default(now())
+  lastSeenAt     DateTime           @default(now())
+  resolvedAt     DateTime?
+  /// Copied in as text, like the audit log: no link to admin_user.
+  resolvedByName String?            @db.VarChar(150)
+
+  @@index([status, severity])
+  @@index([lastSeenAt])
+}
+
+enum sys_incident_impact {
+  MINOR
+  MAJOR
+}
+
+/// A part of Qwiksoo that is checked all the time. What its check does is in
+/// services/health/health-check.service.ts, found by `key`.
+model sys_service {
+  id        String  @id @default(uuid()) @db.Uuid
+  key       String  @unique @db.VarChar(30)
+  name      String  @db.VarChar(100)
+  /// What is checked, e.g. "PostgreSQL".
+  target    String  @db.VarChar(255)
+  icon      String  @db.VarChar(50)
+  sortOrder Int     @default(0)
+  isActive  Boolean @default(true)
+
+  days      sys_service_day[]
+  incidents sys_incident[]
+}
+
+/// One row per service and day with a check. No row means "no data", never 100%.
+model sys_service_day {
+  serviceId    String   @db.Uuid
+  day          DateTime @db.Date
+  checks       Int      @default(0)
+  failedChecks Int      @default(0)
+  slowChecks   Int      @default(0)
+
+  service sys_service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@id([serviceId, day])
+  @@index([day])
+}
+
+/// Opened after several failed checks in a row, closed when the service answers again.
+model sys_incident {
+  id         String              @id @default(uuid()) @db.Uuid
+  serviceId  String              @db.Uuid
+  title      String              @db.VarChar(200)
+  impact     sys_incident_impact
+  summary    String              @db.Text
+  /// The first failed check.
+  startedAt  DateTime
+  /// null = still open.
+  resolvedAt DateTime?
+
+  service sys_service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([serviceId, startedAt])
+  @@index([startedAt])
+}
+
+enum sys_health_status {
+  UP
+  DEGRADED
+  DOWN
+  NOT_CONFIGURED
+}
+
+/// One check of one service on System > Monitoring > Server health, every minute. Kept 25 hours.
+/// The services are in services/health/server-health.service.ts.
+model sys_health_check {
+  id         String            @id @default(uuid()) @db.Uuid
+  serviceKey String            @db.VarChar(80)
+  status     sys_health_status
+  latencyMs  Int?
+  message    String?           @db.VarChar(200)
+  checkedAt  DateTime
+
+  @@index([serviceKey, checkedAt])
+  @@index([checkedAt])
+}
+
+/// Requests to one API route in 5 minutes. Kept 25 hours.
+model sys_endpoint_stat {
+  bucketStart DateTime
+  method      String    @db.VarChar(10)
+  /// The route pattern, e.g. "/superAdmin/team/roles/:id".
+  route       String    @db.VarChar(300)
+  calls       Int
+  count4xx    Int
+  count5xx    Int
+  totalMs     BigInt
+  maxMs       Int
+  /// The last 5xx answer.
+  lastErrorAt DateTime?
+
+  @@id([bucketStart, method, route])
 }
 
 // =============================================================== content_

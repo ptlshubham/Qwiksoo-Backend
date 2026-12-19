@@ -6,7 +6,7 @@ import { logger } from "../utils/logger";
  *
  * The error handler already answers 500s with a generic message. This catches the cases that
  * do not go through it - a route that writes `res.status(500).json({ message: err.message })`
- * itself. In ZarklyX ~970 call sites did exactly that, and Prisma's message carried the query
+ * itself. In qwiksoo ~970 call sites did exactly that, and Prisma's message carried the query
  * and the absolute server path to the browser. One wrapper around res.json() stops every
  * present and future instance.
  *

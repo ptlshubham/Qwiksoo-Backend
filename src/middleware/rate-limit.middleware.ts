@@ -1,5 +1,7 @@
+import { createHash } from "crypto";
 import type { Request, RequestHandler, Response } from "express";
-import { ipKeyGenerator, rateLimit } from "express-rate-limit";
+import { ipKeyGenerator, MemoryStore, rateLimit, type IncrementResponse, type Options, type Store } from "express-rate-limit";
+import * as redisService from "../services/redis/redis.service";
 
 /**
  * Rate limiters. Any endpoint that is unauthenticated, checks a credential, sends an email or
@@ -8,8 +10,7 @@ import { ipKeyGenerator, rateLimit } from "express-rate-limit";
  * Keys use req.ip, which is only the real client IP when TRUST_PROXY matches the number of
  * proxies in front of the app (config/env.ts).
  *
- * Counters live in process memory: per instance, and reset on restart. Before running more
- * than one instance, move them to a shared store (Redis) - see SECURITY_RULES.md §12.
+ * Counters are in Redis, so every API process shares them and a restart keeps them.
  */
 
 const MINUTE = 60 * 1000;
@@ -23,7 +24,44 @@ const byEmailOrIp = (req: Request): string => {
   return typeof email === "string" && email.trim() ? `email:${email.trim().toLowerCase()}` : byIp(req);
 };
 
+/** While Redis is down each process counts in its own memory: a looser limit, never none. */
+class RedisStore implements Store {
+  readonly prefix: string;
+  private ttlSeconds = 0;
+  private readonly memory = new MemoryStore();
+
+  constructor(name: string) {
+    this.prefix = `rate-limit:${name}:`;
+  }
+
+  init(options: Options): void {
+    this.ttlSeconds = Math.ceil(options.windowMs / 1000);
+    this.memory.init(options);
+  }
+
+  /** Hashed: it can be an email or an IP, and as long as the sender likes. */
+  private keyOf(key: string): string {
+    return this.prefix + createHash("sha256").update(key).digest("hex").slice(0, 32);
+  }
+
+  async increment(key: string): Promise<IncrementResponse> {
+    const hit = await redisService.incrementWindow(this.keyOf(key), this.ttlSeconds);
+    return hit ? { totalHits: hit.count, resetTime: new Date(Date.now() + hit.msLeft) } : this.memory.increment(key);
+  }
+
+  async decrement(key: string): Promise<void> {
+    if (!(await redisService.decrement(this.keyOf(key)))) await this.memory.decrement(key);
+  }
+
+  async resetKey(key: string): Promise<void> {
+    await redisService.del(this.keyOf(key));
+    await this.memory.resetKey(key);
+  }
+}
+
 const limiter = (options: {
+  /** Part of the Redis key, so no two limiters may share one. */
+  name: string;
   windowMs: number;
   limit: number;
   key: (req: Request) => string;
@@ -34,6 +72,7 @@ const limiter = (options: {
   rateLimit({
     windowMs: options.windowMs,
     limit: options.limit,
+    store: new RedisStore(options.name),
     keyGenerator: options.key,
     standardHeaders: "draft-8",
     legacyHeaders: false,
@@ -52,6 +91,7 @@ const limiter = (options: {
 
 /** File uploads by a signed-in person (storage costs money). Goes after the auth guard. */
 export const uploadLimiter = limiter({
+  name: "upload",
   windowMs: 15 * MINUTE,
   limit: 20,
   key: (req) => (req.platformUser ? `admin:${req.platformUser.id}` : byIp(req)),
@@ -60,6 +100,7 @@ export const uploadLimiter = limiter({
 
 /** Credential endpoints (login, password reset, 2FA): one network's total budget. */
 export const authLimiter = limiter({
+  name: "auth",
   windowMs: 15 * MINUTE,
   limit: 100,
   key: byIp,
@@ -72,6 +113,7 @@ export const authLimiter = limiter({
  * minutes - accepted, because the alternative is unlimited password guessing.
  */
 export const loginLockoutLimiter = limiter({
+  name: "login-lockout",
   windowMs: 15 * MINUTE,
   limit: 10,
   key: byEmailOrIp,
@@ -82,6 +124,7 @@ export const loginLockoutLimiter = limiter({
 
 /** POST /superAdmin/auth/refresh-token. Generous: every open tab refreshes. */
 export const refreshLimiter = limiter({
+  name: "refresh",
   windowMs: 15 * MINUTE,
   limit: 300,
   key: byIp,
@@ -90,6 +133,7 @@ export const refreshLimiter = limiter({
 
 /** Sign-up. */
 export const registrationLimiter = limiter({
+  name: "registration",
   windowMs: 60 * MINUTE,
   limit: 10,
   key: byIp,
@@ -98,6 +142,7 @@ export const registrationLimiter = limiter({
 
 /** One-time-code verification: per account, so a 6-digit code cannot be brute-forced. */
 export const otpVerifyLimiter = limiter({
+  name: "otp-verify",
   windowMs: 15 * MINUTE,
   limit: 10,
   key: byEmailOrIp,
@@ -106,6 +151,7 @@ export const otpVerifyLimiter = limiter({
 
 /** Unauthenticated public forms (contact, demo request, newsletter). */
 export const publicFormLimiter = limiter({
+  name: "public-form",
   windowMs: 60 * MINUTE,
   limit: 20,
   key: byIp,
@@ -114,22 +160,43 @@ export const publicFormLimiter = limiter({
 
 /** Public file links (/files/<key>). Loose: a page can show many images, and browsers cache the redirect. */
 export const fileLimiter = limiter({
+  name: "file",
   windowMs: MINUTE,
   limit: 600,
   key: byIp,
   message: "Too many file requests. Please try again in a minute.",
 });
 
+/** The apps' launch check. Loose: a mobile network can put many phones behind one address. */
+export const versionCheckLimiter = limiter({
+  name: "version-check",
+  windowMs: MINUTE,
+  limit: 300,
+  key: byIp,
+  message: "Too many requests. Please try again in a minute.",
+});
+
 /** Test emails from the admin portal: each one reaches a real inbox. */
 export const testEmailLimiter = limiter({
+  name: "test-email",
   windowMs: 15 * MINUTE,
   limit: 20,
   key: byIp,
   message: "Too many test emails. Please try again in 15 minutes.",
 });
 
+/** "Run checks now" on API health: each run calls the outside providers. */
+export const healthCheckLimiter = limiter({
+  name: "health-check",
+  windowMs: 15 * MINUTE,
+  limit: 10,
+  key: byIp,
+  message: "Too many checks. Please try again in 15 minutes; they also run by themselves.",
+});
+
 /** Platform staff sign-in. Staff are few; this is tight on purpose. */
 export const platformAuthLimiter = limiter({
+  name: "platform-auth",
   windowMs: 15 * MINUTE,
   limit: 20,
   key: byIp,

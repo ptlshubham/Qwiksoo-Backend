@@ -3,7 +3,7 @@ import prisma from "../../../../config/dbPrisma";
 import { env } from "../../../../config/env";
 import { listAdminPermissions } from "../../../../middleware/platform-auth.middleware";
 import { hashToken } from "../../../../services/auth/token.service";
-import { sendTemplateEmail } from "../../../../services/mail/email-template.service";
+import { queueTemplateEmail } from "../../../../services/mail/email-queue.service";
 import {
   endAdminSessions,
   inviteKey,
@@ -401,5 +401,6 @@ export async function sendAdminInvite(person: { id: string; name: string; email:
   if (env.NODE_ENV === "development") {
     logger.info(`[invite] development only - send this link to ${person.email}: ${link}`);
   }
-  await sendTemplateEmail("admin-invite", person.email, { name: person.name, invite_link: link, days: String(Math.round(INVITE_EXPIRY_SECONDS / 86_400)) });
+  const vars = { name: person.name, invite_link: link, days: String(Math.round(INVITE_EXPIRY_SECONDS / 86_400)) };
+  await queueTemplateEmail("admin-invite", person.email, vars, { validForSeconds: INVITE_EXPIRY_SECONDS });
 }

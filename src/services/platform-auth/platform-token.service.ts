@@ -13,6 +13,8 @@ const AUDIENCE = "qwiksoo:platform";
 export interface PlatformTokenClaims {
   sub: string;
   jti: string;
+  /** In seconds. */
+  exp: number;
 }
 
 export function signPlatformAccessToken(platformUserId: string, sessionJti: string): string {
@@ -33,10 +35,10 @@ export function verifyPlatformAccessToken(token: string): PlatformTokenClaims {
     issuer: ISSUER,
     audience: AUDIENCE,
   });
-  if (typeof decoded === "string" || !decoded.sub || !decoded.jti) {
-    throw new jwt.JsonWebTokenError("token is missing sub or jti");
+  if (typeof decoded === "string" || !decoded.sub || !decoded.jti || !decoded.exp) {
+    throw new jwt.JsonWebTokenError("token is missing sub, jti or exp");
   }
-  return { sub: decoded.sub, jti: decoded.jti };
+  return { sub: decoded.sub, jti: decoded.jti, exp: decoded.exp };
 }
 
 export const ADMIN_REFRESH_COOKIE_NAME = "qw_admin_refresh";
