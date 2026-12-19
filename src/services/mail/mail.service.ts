@@ -24,14 +24,18 @@ export interface MailResult {
 
 const DEFAULT_FROM = "Qwiksoo <no-reply@qwiksoo.com>";
 
+/** The email integration in use. Without one: null in development, 503 elsewhere. */
+export async function mailConnection(): Promise<ActiveIntegration | null> {
+  const active = await getActiveIntegration("email");
+  if (!active && env.NODE_ENV !== "development") throw new ApiError(503, "Email is not set up yet. Please try again later.", "MAIL_NOT_CONFIGURED");
+  return active;
+}
+
 export async function sendMail(message: MailMessage): Promise<MailResult> {
-  const connection = message.connection ?? (await getActiveIntegration("email"));
+  const connection = message.connection ?? (await mailConnection());
   if (!connection) {
-    if (env.NODE_ENV === "development") {
-      logger.info("[mail] sent successfully (development: no email integration, not delivered)", { subject: message.subject });
-      return { delivered: false, messageId: null };
-    }
-    throw new ApiError(503, "Email is not set up yet. Please try again later.", "MAIL_NOT_CONFIGURED");
+    logger.info("[mail] sent successfully (development: no email integration, not delivered)", { subject: message.subject });
+    return { delivered: false, messageId: null };
   }
 
   const { host, port, username, encryption, fromName, fromEmail } = connection.values;

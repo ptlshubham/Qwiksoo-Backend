@@ -25,6 +25,8 @@ any code that reads or writes Redis.
 | File | What it holds |
 |---|---|
 | `src/config/redis.ts` | the connection: `redis` client, `queueConnection` for BullMQ, connect and disconnect |
+| `queueConnection` in `src/config/redis.ts` | job queues only, used by `services/queue/`; BullMQ's keys start with `qwiksoo:queue` |
+| `openSocketRedis` in `src/config/redis.ts` | two connections only for socket messages, used by `services/socket/` and nothing else |
 | `src/services/redis/redis.service.ts` | every function that reads or writes Redis, plus `TTL` constants |
 
 ## Rules
@@ -75,5 +77,13 @@ const otp = await redisService.get<{ codeHash: string; attempts: number }>(`otp:
 | `del(key)` | delete one key |
 | `exists(key)` | whether the key exists |
 | `increment(key, ttl)` | add 1; the TTL starts on the first hit (attempt limits, quotas) |
+| `incrementWindow(key, ttl)` | the same, with the milliseconds left until it starts again (rate limits) |
+| `decrement(key)` | take 1 off a counter; it is deleted at 0 |
 | `ttl(key)` | seconds left: `-1` no expiry, `-2` missing |
 | `deleteByPrefix(prefix)` | delete every key starting with `prefix`, e.g. `"otp:"`, using SCAN |
+| `incrementFields(hashes, fields)` | add many numbers to one or more hashes in one trip, each with its TTL (counters) |
+| `getFields(keys)` | every field of several hashes; `{}` for a missing one |
+| `setField(key, field, value, ttl)` | one field of a hash, as JSON; restarts the TTL of the whole hash |
+| `removeFields(key, fields)` | delete fields of a hash |
+| `ping()` | whether Redis answers right now |
+| `serverInfo()` | version, memory and key count, for Monitoring |

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import appRouting from "./api-app/app.routing";
 import filesRouting from "./api-webapp/files/files.routing";
 import superAdminRouting from "./api-webapp/superAdmin/super-admin.routing";
 
@@ -12,5 +13,6 @@ const router = Router();
 
 router.use("/superAdmin", superAdminRouting);
 router.use("/files", filesRouting);
+router.use("/app", appRouting);
 
 export default router;

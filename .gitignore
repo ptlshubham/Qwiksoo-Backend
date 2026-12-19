@@ -65,6 +65,9 @@ web_modules/
 # Yarn Integrity file
 .yarn-integrity
 
+# Database backups kept on this machine (BACKUP_DIR)
+/backups/
+
 # Integrations for db:seed, credentials included (src/db/seed-data/integrations/<NODE_ENV>.json)
 /src/db/seed-data/integrations/*.json
 

@@ -1,4 +1,5 @@
-import type { Request } from "express";
+import { AsyncLocalStorage } from "async_hooks";
+import type { Request, Response } from "express";
 
 // Request types live here too: PlatformUser, SessionMeta and the Express Request fields.
 
@@ -49,7 +50,27 @@ export function currentPlatformSessionJti(req: Request): string {
   return req.platformSessionJti;
 }
 
+const requestStore = new AsyncLocalStorage<{ req?: Request }>();
+
+/** The request being answered, for code that has no `req` (the error log). */
+export const currentRequest = (): Request | undefined => requestStore.getStore()?.req;
+
+/** Runs `fn` with `req` as the current request. */
+export const runWithRequest = (req: Request, fn: () => void): void => requestStore.run({ req }, fn);
+
+/** Lets go of `req` once answered: a timer started by a request keeps its context for good. */
+export function trackRequest(req: Request, res: Response, next: () => void): void {
+  const holder: { req?: Request } = { req };
+  res.once("close", () => {
+    holder.req = undefined;
+  });
+  requestStore.run(holder, next);
+}
+
+/** "::ffff:1.2.3.4" (IPv4 seen through an IPv6 socket) -> "1.2.3.4", so blocks and searches match. */
+export const plainIp = (ip: string): string => ip.replace(/^::ffff:(?=\d+\.)/i, "");
+
 /** Client details stored with a new session. Truncated to the column sizes. */
 export function sessionMeta(req: Request): SessionMeta {
-  return { ip: req.ip?.slice(0, 45), userAgent: req.get("user-agent")?.slice(0, 500) };
+  return { ip: req.ip ? plainIp(req.ip).slice(0, 45) : undefined, userAgent: req.get("user-agent")?.slice(0, 500) };
 }

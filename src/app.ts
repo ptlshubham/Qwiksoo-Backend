@@ -7,6 +7,7 @@ import { errorHandler } from "./middleware/error-handler.middleware";
 import { sanitizeErrorResponses } from "./middleware/error-sanitizer.middleware";
 import { isAllowedOrigin, validateRequestOrigin } from "./middleware/origin-validation.middleware";
 import { requestId } from "./middleware/request-id.middleware";
+import { requestMetrics } from "./middleware/request-metrics.middleware";
 import routes from "./routes";
 
 /**
@@ -24,6 +25,7 @@ const app = express();
 app.set("trust proxy", env.TRUST_PROXY);
 
 app.use(requestId);
+app.use(requestMetrics);
 
 // Before anything that can answer, so it wraps every res.json - routes included.
 app.use(sanitizeErrorResponses);

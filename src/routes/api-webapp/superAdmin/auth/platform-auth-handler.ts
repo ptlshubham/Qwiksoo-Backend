@@ -6,7 +6,7 @@ import { env } from "../../../../config/env";
 import type { SessionMeta } from "../../../../utils/request-context";
 import { hashToken, newRefreshToken, refreshTokenExpiry } from "../../../../services/auth/token.service";
 import { decryptSecret } from "../../../../services/auth/two-factor.service";
-import { sendTemplateEmail } from "../../../../services/mail/email-template.service";
+import { queueTemplateEmail } from "../../../../services/mail/email-queue.service";
 import {
   describeUserAgent,
   endAdminSessions,
@@ -15,6 +15,7 @@ import {
   writeAuditLog,
   type AuditActor,
 } from "../../../../services/platform-auth/admin-auth.service";
+import { recheckStaffSockets } from "../../../../services/socket/socket.service";
 import { signPlatformAccessToken } from "../../../../services/platform-auth/platform-token.service";
 import * as redisService from "../../../../services/redis/redis.service";
 import { fileUrl } from "../../../../services/storage/storage.service";
@@ -177,7 +178,8 @@ async function sendPasswordResetCode(user: { id: string; name: string; email: st
 
   const isDev = env.NODE_ENV === "development";
   if (isDev) logger.info(`[admin-auth] password reset code ${code} (development only)`, { adminUserId: user.id });
-  const sent = await sendTemplateEmail("admin-reset-code", user.email, { name: user.name, code, minutes: String(Math.round(OTP_EXPIRY_SECONDS / 60)) }).then(
+  const vars = { name: user.name, code, minutes: String(Math.round(OTP_EXPIRY_SECONDS / 60)) };
+  const sent = await queueTemplateEmail("admin-reset-code", user.email, vars, { validForSeconds: OTP_EXPIRY_SECONDS, urgent: true }).then(
     () => true,
     (error: unknown) => {
       logger.error("[admin-auth] password reset email not sent", { adminUserId: user.id, error });
@@ -400,12 +402,12 @@ export async function getAdminPasswordHash(id: string): Promise<string | null> {
 }
 
 /** False when the person is not an active account. Ends their other sessions. */
-export function setAdminPassword(
+export async function setAdminPassword(
   adminUserId: string,
   passwordHash: string,
   options: { keepSessionJti?: string; action: string; meta: SessionMeta }
 ): Promise<boolean> {
-  return prisma.$transaction(async (tx) => {
+  const changed = await prisma.$transaction(async (tx) => {
     const updated = await tx.admin_user.updateMany({
       where: { id: adminUserId, isDeleted: false, status: "ACTIVE" },
       data: { passwordHash, passwordChangedAt: new Date() },
@@ -420,6 +422,8 @@ export function setAdminPassword(
     );
     return true;
   });
+  if (changed) recheckStaffSockets(adminUserId);
+  return changed;
 }
 
 /** Null when there is no pending invite for this person. Clears the invite on success. */

@@ -56,7 +56,7 @@ function checkKey(key: string): void {
   if (!KEY.test(key)) throw new ValidationError("Invalid file", "key");
 }
 
-interface Bucket {
+export interface Bucket {
   /** Account, bucket and access key, hashed: a new bucket or key never gets an old cached link. */
   tag: string;
   name: string;
@@ -65,10 +65,10 @@ interface Bucket {
 
 let current: Bucket | null = null;
 
-/** The R2 bucket in use, with one client kept until the settings change. 503 when storage isn't set up. */
-async function bucket(): Promise<Bucket> {
+/** The R2 bucket in use, with one client kept until the settings change. null when storage isn't set up. */
+export async function storageBucket(): Promise<Bucket | null> {
   const config = await getActiveIntegration("storage");
-  if (!config) throw new ApiError(503, "File storage is not set up yet. Please try again later.", "STORAGE_NOT_CONFIGURED");
+  if (!config) return null;
 
   const { accountId, accessKeyId, bucket: name } = config.values;
   const secret = config.secrets.secretAccessKey;
@@ -79,9 +79,21 @@ async function bucket(): Promise<Bucket> {
   current = {
     tag,
     name,
-    client: new S3Client({ region: "auto", endpoint: `https://${accountId}.r2.cloudflarestorage.com`, credentials: { accessKeyId, secretAccessKey: secret } }),
+    client: new S3Client({
+      region: "auto",
+      endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
+      credentials: { accessKeyId, secretAccessKey: secret },
+      // Sends a backup as one plain stream: R2 may refuse the checksum the SDK would add at its end.
+      requestChecksumCalculation: "WHEN_REQUIRED",
+    }),
   };
   return current;
+}
+
+async function bucket(): Promise<Bucket> {
+  const found = await storageBucket();
+  if (!found) throw new ApiError(503, "File storage is not set up yet. Please try again later.", "STORAGE_NOT_CONFIGURED");
+  return found;
 }
 
 const urlCacheKey = (b: Bucket, key: string) => `file-url:${b.tag}:${key}`;

@@ -5,6 +5,7 @@ import prisma from "../../config/dbPrisma";
 import type { PlatformUser, SessionMeta } from "../../utils/request-context";
 import { newRefreshToken } from "../auth/token.service";
 import * as redisService from "../redis/redis.service";
+import { recheckStaffSockets } from "../socket/socket.service";
 
 type Tx = Prisma.TransactionClient;
 
@@ -49,9 +50,16 @@ export interface SessionFilter {
   exceptSessionJti?: string;
 }
 
-/** Ends matching open sessions: their access tokens stop at once and refresh tokens are revoked. */
+/**
+ * Ends matching open sessions: their access tokens stop at once and refresh tokens are revoked.
+ * With a `tx`, call recheckStaffSockets() once it is committed, so their open sockets close too.
+ */
 export async function endAdminSessions(filter: SessionFilter, reason: admin_session_end, tx?: Tx): Promise<number> {
-  if (!tx) return prisma.$transaction((inner) => endAdminSessions(filter, reason, inner));
+  if (!tx) {
+    const ended = await prisma.$transaction((inner) => endAdminSessions(filter, reason, inner));
+    if (ended) recheckStaffSockets(filter.adminUserId);
+    return ended;
+  }
 
   const sessions = await tx.admin_login_history.findMany({
     where: {

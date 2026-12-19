@@ -1,0 +1,14 @@
+# Secrets never go into an image
+.env
+.env.*
+src/db/seed-data/integrations/*.json
+
+.git
+.github
+node_modules
+dist
+docs
+deploy
+public
+backups
+*.log

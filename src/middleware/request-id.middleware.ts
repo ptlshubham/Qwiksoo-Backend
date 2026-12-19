@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import type { RequestHandler } from "express";
+import { trackRequest } from "../utils/request-context";
 
 /** Only ids that are safe to echo into logs and headers are accepted from the caller. */
 const SAFE_ID = /^[A-Za-z0-9._-]{1,100}$/;
@@ -13,5 +14,5 @@ export const requestId: RequestHandler = (req, res, next) => {
   const id = incoming && SAFE_ID.test(incoming) ? incoming : randomUUID();
   req.requestId = id;
   res.setHeader("X-Request-Id", id);
-  next();
+  trackRequest(req, res, next);
 };

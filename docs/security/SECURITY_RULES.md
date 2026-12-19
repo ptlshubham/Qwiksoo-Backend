@@ -6,8 +6,8 @@ changing code in `Qwiksoo-Backend`.
 **How to use it:** find your case in [§1 Decision table](#1-decision-table---what-do-i-put-on-this-route),
 copy the middleware chain, then run the [§10 pre-merge checklist](#10-pre-merge-checklist).
 
-Every file path here is real. These rules were carried over from ZarklyX-Backend, along with the
-mistakes they were written to prevent. Where ZarklyX had a known trap, this codebase was built
+Every file path here is real. These rules were carried over from qwiksoo-Backend, along with the
+mistakes they were written to prevent. Where qwiksoo had a known trap, this codebase was built
 without it, and the section says so.
 
 ---
@@ -38,7 +38,7 @@ without it, and the section says so.
 | A provider webhook or OAuth callback | no auth - verify the provider's signature or the `state` parameter; add the prefix to `EXEMPT_PREFIXES` in `origin-validation.middleware.ts` with a comment |
 
 Outside `/superAdmin` there is no guard, so a route there must be public and listed in
-`PUBLIC_ROUTES` (today only `GET /files/<key>`).
+`PUBLIC_ROUTES` (today `GET /files/<key>` and `GET /app/version-check`).
 
 **Order matters.** `requireAdminPermission`, `requireSuperAdmin` and every handler read the staff
 member that only `platformAuthMiddleware` sets. If they run without it, `currentPlatformUser(req)`
@@ -79,7 +79,7 @@ router.get("/x", handler); router.use(platformAuthMiddleware);   // ❌ guard AF
 const user = jwt.decode(token);                  // ❌ not verified - check:code-rules fails
 ```
 
-ZarklyX's `optionalAuthMiddleware` called `next()` with no token *and* when verification threw,
+qwiksoo's `optionalAuthMiddleware` called `next()` with no token *and* when verification threw,
 and replaced the database user with the raw token payload. There is no equivalent here.
 
 ---
@@ -125,7 +125,7 @@ declares them. Do not spread the raw request into Prisma (`data: { ...req.body }
   table, secret, token audience and middleware (never `platformAuthMiddleware`), and tenant
   scoping, designed **before** the first such route ships.
 - **Team / org-unit scoping.** No hierarchy filter exists. If staff must see only their team's
-  records, build one helper that fails *closed* on an unmapped table. ZarklyX's
+  records, build one helper that fails *closed* on an unmapped table. qwiksoo's
   `applyScopeFilter` returned no filter (full view) for an unmapped table.
 
 ---
@@ -166,7 +166,7 @@ to add one: [ADDING_A_PERMISSION.md](../permissions/ADDING_A_PERMISSION.md).
 
 `listAdminPermissions` (`src/middleware/platform-auth.middleware.ts`) is the only code that decides
 a grant. Both the server checks (`requireAnyAdminPermission`) and what the portal reads
-(`GET /superAdmin/auth/me` → `data.permissions`) go through it. ZarklyX had two functions with
+(`GET /superAdmin/auth/me` → `data.permissions`) go through it. qwiksoo had two functions with
 different rules, so its menu showed items the server then refused. Do not add a second one.
 
 Resolution, per permission:
@@ -215,10 +215,18 @@ In `src/middleware/rate-limit.middleware.ts`:
 | `publicFormLimiter` | IP | 20 / hour | unauthenticated forms |
 | `platformAuthLimiter` | IP | 20 / 15 min | platform sign-in |
 | `fileLimiter` | IP | 600 / min | public file links (`/files/<key>`) |
+| `versionCheckLimiter` | IP | 300 / min | the apps' launch check (`/app/version-check`) |
 | `testEmailLimiter` | IP | 20 / 15 min | test emails from the portal (integrations, email templates) |
+| `healthCheckLimiter` | IP | 10 / 15 min | "Run checks now" and "Check now" (API health, Server health): each run calls the outside providers |
 
 Any new endpoint that is unauthenticated, checks a credential, sends an email or SMS, or costs
-money **needs a limiter**.
+money **needs a limiter**. Give a new limiter its own `name`.
+
+The counters are in Redis (`rate-limit:<name>:<hash>`), shared by every API process and kept over a restart.
+While Redis is down each process counts in its own memory.
+
+To store or compare a client IP, use `sessionMeta(req).ip`, not `req.ip`: it removes the `::ffff:` prefix,
+and without that an IP block never matches.
 
 Limiters key on `req.ip`. That value is only the real client when `TRUST_PROXY` equals the number
 of proxies in front of the app: `0` locally and `1` behind a single nginx. A higher value lets
@@ -246,6 +254,17 @@ sign-in, and the server logs a warning at boot.
 | Password change | ends the person's other sessions; a password reset ends all of them. |
 | Suspension or removal | applies on the next request: `platformAuthMiddleware` and the refresh route both reject an account that is deleted or not `ACTIVE`. |
 
+### Sockets
+
+`check:route-guards` can't see sockets, so these rules are checked in review (`src/services/socket/`):
+
+- **Signed in before connected.** `/admin` runs `loadPlatformSession`, the same check as `platformAuthMiddleware`, in `nsp.use`. Never accept first and authenticate with an event.
+- **Staff and app users never share a namespace.** The app users' side gets its own namespace, token and check.
+- **The server picks the rooms**, from the person's permissions. Never join a room the client names without checking access.
+- **An event carries a topic or an id, never the data.** The page loads it from the API, which checks the permission again.
+- **Ended means cut.** After a session ends or a role changes, call `recheckStaffSockets()` once it is committed. A check every minute catches expired tokens and lost messages.
+- Limits: allowed `Origin` only, WebSocket only, 10 KB per message, 20 events per second, 20 tabs per person on each process. There is no limit per IP on new connections: set one in the load balancer.
+
 `POST /superAdmin/auth/refresh-token` authenticates on the cookie alone, so CSRF matters there.
 `validateRequestOrigin` (`src/middleware/origin-validation.middleware.ts`) refuses any
 POST/PUT/PATCH/DELETE whose browser `Origin` is not in `CORS_ORIGINS`. CORS on its own is not a
@@ -262,6 +281,7 @@ src/routes/index.ts                                         mounts each domain a
 src/routes/api-webapp/<domain>/<domain>.routing.ts          mounts the domain's features
 src/routes/api-webapp/<domain>/<feature>/<feature>-api.ts   routes: guard, validate, call handler, respond
 src/routes/api-webapp/<domain>/<feature>/<feature>-handler.ts  business logic + Prisma; no req / res
+src/routes/api-app/<feature>/<feature>-api.ts + -handler.ts  the users' mobile app (/app); the same checks cover it
 src/validations/<domain>/<feature>.validation.ts            zod schemas + inferred types
 ```
 
@@ -272,7 +292,7 @@ the route.
 
 ### Global middleware order (`src/app.ts`)
 
-`requestId` → `sanitizeErrorResponses` → `helmet` → `cors` → `validateRequestOrigin` →
+`requestId` → `requestMetrics` → `sanitizeErrorResponses` → `helmet` → `cors` → `validateRequestOrigin` →
 `express.json` (1 MB) → `cookieParser` → `/health` → routes → 404 → `errorHandler`.
 
 `check:error-sanitizer` fails if the sanitizer stops coming before the routes, or the error
@@ -287,7 +307,7 @@ npm run check:audit     # high/critical advisories in production dependencies (n
 
 | Gate | Fails when |
 |---|---|
-| `typecheck` | any TypeScript error. **The baseline is zero.** (ZarklyX carried 128, all from a custom Prisma `output` path; this project uses the default.) |
+| `typecheck` | any TypeScript error. **The baseline is zero.** (qwiksoo carried 128, all from a custom Prisma `output` path; this project uses the default.) |
 | `check:route-guards` | a route has no guard, the guard comes after the route, the wrong guard is used, or a `PUBLIC_ROUTES` entry is stale |
 | `check:permission-names` | a permission name is not seeded, not a literal, duplicated, or not `<module>.<resource>.<action>` |
 | `check:code-rules` | `optionalAuth` · `jwt.decode` · `$queryRawUnsafe` / `$executeRawUnsafe` · `new PrismaClient()` outside `config/dbPrisma.ts` · `console.*` · Prisma in `-api.ts` · `req`/`res` in `-handler.ts` · `err.message` in a route · `try {` in a route |
@@ -326,6 +346,9 @@ route goes in `PUBLIC_ROUTES` in `scripts/check-route-guards.ts`, with a reason 
   `cookie`, `apiKey`, `otp`) is written as `[REDACTED]`. That is a safety net, not permission:
   never log tokens, passwords, API keys, full request bodies or personal data (emails, phone
   numbers, names). Log ids.
+- **Error log:** every `logger.error()` and crash is also saved to `sys_error_log`, which staff with
+  `system.error_logs.view` can read. `error-details.ts` removes passwords, tokens, emails, phone numbers,
+  query strings and Prisma's query data first. That is a safety net too: don't put them in a message.
 - **Responses:** success is `{ success: true, message, data }`; failure is
   `{ success: false, code, message, requestId }`. Use `successResponse` (`src/utils/responseHandler.ts`).
 
@@ -375,11 +398,10 @@ Not built yet. Each needs its own design before it ships:
 
 | Gap | Risk until it is done |
 |---|---|
-| Rate-limit counters are in process memory | with more than one instance each has its own budget, and a restart resets them. Move to Redis before scaling out. |
 | Two-step verification is optional | staff turn it on under Account > Security (TOTP, `two-factor.service.ts`; the secret is AES-256-GCM encrypted with `TWO_FACTOR_KEY`, and a code works once). Nothing forces it yet; require it for the Super admin role before production. |
-| No sign-up or OTP flow outside the portal | password reset and invites are built for staff only (`superAdmin/auth`). The senders exist: `sendMail` and `sendOtpSms` go through the integration in use, and only log in development when none is set up. A route that sends needs its own rate limit (§6). |
-| One upload route so far | `PUT /superAdmin/account/avatar` shows the pattern: `uploadLimiter`, then `singleFile(field, maxBytes)` (multer `memoryStorage` with a size limit), then a service such as `avatar.service.ts`. `storage.service.ts` checks the type from the bytes (JPG, PNG, WebP, PDF only) and uses random UUID names. Every file is public to anyone with its link: `GET /files/<key>` (IP rate limit) serves it, or redirects to a signed R2 link. |
-| No rich text | sanitise HTML before storing it (ZarklyX: `sanitizeEditorHtml`). |
+| No sign-up or OTP flow outside the portal | password reset and invites are built for staff only (`superAdmin/auth`). The senders exist: `queueTemplateEmail` and `sendOtpSms` go through the integration in use, and only log in development when none is set up. A route that sends needs its own rate limit (§6). |
+| One upload route so far | `PUT /superAdmin/account/avatar` shows the pattern: `uploadLimiter`, then `singleFile(field, maxBytes)` (multer `memoryStorage` with a size limit), then a service such as `avatar.service.ts`. `storage.service.ts` checks the type from the bytes (JPG, PNG, WebP, PDF only) and uses random UUID names. By decision there are no private files: anyone with its link can open a file. Never upload ID documents or anything else that must stay private. `GET /files/<key>` (IP rate limit) serves it, or redirects to a signed R2 link. |
+| No rich text | sanitise HTML before storing it (qwiksoo: `sanitizeEditorHtml`). |
 | No customer or tenant logins, no team scoping | see the end of §3. |
 | Sessions slide forever while active | add an absolute session lifetime if policy needs one. |
 | Prisma 6 CLI advisories accepted | two advisories in the CLI's config loader, accepted in `scripts/check-audit.ts`. Upgrading to Prisma 7 removes them. |
@@ -392,4 +414,4 @@ Not built yet. Each needs its own design before it ships:
 |---|---|
 | [CLAUDE.md](../../CLAUDE.md) | the working rules for this repo |
 | [ADDING_A_PERMISSION.md](../permissions/ADDING_A_PERMISSION.md) | where permission names come from and how one reaches each environment |
-| `ZarklyX-Backend/docs/security/SECURITY_RULES.md` | the original these rules were derived from |
+| `qwiksoo-Backend/docs/security/SECURITY_RULES.md` | the original these rules were derived from |

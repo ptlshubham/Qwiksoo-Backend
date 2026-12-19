@@ -61,6 +61,30 @@ const schema = z
     REDIS_PASSWORD: z.string().min(1).optional(),
     REDIS_DB: z.coerce.number().int().min(0).max(15).default(0),
 
+    SOCKET_PORT: z.coerce.number().int().positive().default(4001),
+    // Runs the socket server inside the API. On in development; elsewhere use `npm run start:socket`.
+    SOCKET_IN_API: z.enum(["true", "false"]).optional(),
+    // A Redis only for sockets. Unset = the one above.
+    SOCKET_REDIS_HOST: z.string().min(1).optional(),
+    SOCKET_REDIS_PORT: z.coerce.number().int().positive().default(6379),
+    SOCKET_REDIS_PASSWORD: z.string().min(1).optional(),
+
+    // Runs the background jobs inside the API. On in development; elsewhere use `npm run start:worker`.
+    WORKER_IN_API: z.enum(["true", "false"]).optional(),
+    // The queues a worker process takes, e.g. "email,backup". Empty = all of them.
+    WORKER_QUEUES: z
+      .string()
+      .default("")
+      .transform((value) => value.split(",").map((name) => name.trim()).filter(Boolean)),
+    // Where the health checks call the API. Unset = this server; in another container e.g. http://api:4000.
+    API_INTERNAL_URL: z.url().optional(),
+
+    // Encrypts the nightly database backup; without it there is none. A lost key makes every backup useless.
+    BACKUP_KEY: secret("BACKUP_KEY").optional(),
+    BACKUP_DIR: z.string().min(1).default("backups"),
+    BACKUP_KEEP_DAYS: z.coerce.number().int().min(1).max(365).default(14),
+    PG_DUMP_PATH: z.string().min(1).default("pg_dump"),
+
     LOG_LEVEL: z.enum(["error", "warn", "info", "debug", "silent"]).default("info"),
   })
   .superRefine((value, ctx) => {
@@ -88,7 +112,13 @@ const schema = z
         message: "CORS_ORIGINS is required in production",
       });
     }
-  });
+  })
+  .transform((value) => ({
+    ...value,
+    SOCKET_IN_API: value.SOCKET_IN_API ? value.SOCKET_IN_API === "true" : value.NODE_ENV === "development",
+    WORKER_IN_API: value.WORKER_IN_API ? value.WORKER_IN_API === "true" : value.NODE_ENV === "development",
+    API_INTERNAL_URL: (value.API_INTERNAL_URL ?? `http://127.0.0.1:${value.PORT}`).replace(/\/+$/, ""),
+  }));
 
 const parsed = schema.safeParse(process.env);
 
